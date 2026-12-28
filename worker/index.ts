@@ -50,7 +50,7 @@ function safeEqual(a: string, b: string) {
 async function sha256(value: string) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))); }
 async function passwordHash(password: string, salt: Uint8Array) {
   const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, key, 256));
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, key, 256));
 }
 async function encryptCredential(password: string, env: Env) {
   const raw = fromB64(env.CREDENTIAL_ENCRYPTION_KEY || '');
