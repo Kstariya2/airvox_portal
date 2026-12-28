@@ -532,7 +532,8 @@ async function testSmtp(config: MailConfig, password: string) {
   finally { await smtpClose(conn); }
 }
 async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,recipientId:string){
- const attachments=await loadCampaignFiles(env,campaign.id),profile=await loadBrandProfile(env);
+ const attachments=await loadCampaignFiles(env,campaign.id);
+ const profile=await env.DB.prepare("SELECT id FROM brand_assets WHERE asset_type='company_profile_pdf' ORDER BY created_at DESC LIMIT 1").first<any>();
  if(!profile)throw new Error('The Airvox Logistics company-profile PDF is missing. Upload it in Email Settings.');
  const total=attachments.reduce((sum:number,item:any)=>sum+Number(item.size_bytes||item.data?.byteLength||0),0);
  if(total>attachmentBudget(config.provider))throw new Error('Attachments exceed the safe size for this email provider. Reduce the files and retry.');
