@@ -38,7 +38,7 @@ function renderAuth() {
     '<div class="auth-layout">' +
       '<aside class="auth-showcase">' +
         '<div class="showcase-brand"><span class="showcase-logo"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt="AIRVOX Logistics"></span><span><b>AIRVOX LOGISTICS</b><small>GLOBAL FREIGHT NETWORK</small></span></div>' +
-        '<div class="showcase-copy"><span class="showcase-tag">PRIVATE OPERATIONS PLATFORM</span><h2>Move the world.<br>Manage every connection.</h2><p>One secure workspace for shipment enquiries, business outreach and the conversations that keep global trade moving.</p></div>' +
+        '<div class="showcase-copy"><span class="showcase-tag">PRIVATE OPERATIONS PLATFORM</span><h2>Move the world.<br>Manage every connection.</h2><p>One secure workspace for business outreach and the connections that keep global trade moving.</p></div>' +
         '<div class="showcase-route"><span>DEL</span><i></i><span>GLOBAL NETWORK</span><i></i><span>CONNECTED</span></div>' +
         '<div class="showcase-bottom"><span>01 / SECURE ACCESS</span><span>MOVE BETTER. CONNECT FURTHER.</span></div>' +
       '</aside>' +
@@ -46,7 +46,7 @@ function renderAuth() {
         '<div class="auth-brand"><span class="auth-brand-logo"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt="AIRVOX logo"></span><span><b>AIRVOX</b><small>BUSINESS PORTAL</small></span></div>' +
         '<div class="auth-kicker">' + (setup ? 'FIRST-TIME CONFIGURATION' : 'SECURE WORKSPACE') + '</div>' +
         '<h1>' + (setup ? 'Create your admin account' : 'Welcome back') + '</h1>' +
-        '<p>' + (setup ? 'Set up the private administrator account for your AIRVOX workspace. Your one-time setup token is separate from your portal password.' : 'Sign in to review enquiries, manage outreach and configure your mail sender.') + '</p>' +
+        '<p>' + (setup ? 'Set up the private administrator account for your AIRVOX workspace. Your one-time setup token is separate from your portal password.' : 'Sign in to manage business outreach and configure your mail sender.') + '</p>' +
         '<form class="auth-form" id="authForm">' +
           (setup ? '<label>One-time setup token<input name="setupToken" required autocomplete="off" placeholder="Paste the setup token"></label>' : '') +
           '<label>Admin email<input name="email" type="email" required autocomplete="username" maxlength="254" placeholder="you@company.com"></label>' +
@@ -87,7 +87,6 @@ function shell() {
       '<a class="portal-brand" href="/portal.html"><span class="brand-logo-frame"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt=""></span><span><b>AIRVOX</b><small>LOGISTICS / PORTAL</small></span></a>' +
       '<div class="side-label">WORKSPACE</div>' +
       '<button class="nav-btn active" data-page="overview"><span>▦</span> Overview</button>' +
-      '<button class="nav-btn" data-page="quotes"><span>⌑</span> Quote enquiries</button>' +
       '<button class="nav-btn" data-page="outreach"><span>✉</span> Email outreach</button>' +
       '<button class="nav-btn" data-page="campaigns"><span>▤</span> Campaign history</button>' +
       '<div class="side-label" style="margin-top:24px">CONFIGURATION</div>' +
@@ -122,14 +121,13 @@ async function boot() {
 }
 async function navigate(page) {
   currentPage = page;
-  const names = { overview: 'Overview', quotes: 'Quote enquiries', outreach: 'Email outreach', campaigns: 'Campaign history', settings: 'Email settings' };
+  const names = { overview: 'Overview', outreach: 'Email outreach', campaigns: 'Campaign history', settings: 'Email settings' };
   $('#pageTitle').textContent = names[page] || 'Overview';
   $$('.nav-btn').forEach(function (btn) { btn.classList.toggle('active', btn.dataset.page === page); });
   $('#sidebar').classList.remove('open');
   $('#pageContent').innerHTML = '<div class="panel empty">Loading workspace data...</div>';
   try {
     if (page === 'overview') await showOverview();
-    else if (page === 'quotes') await showQuotes();
     else if (page === 'outreach') showOutreach();
     else if (page === 'campaigns') await showCampaigns();
     else if (page === 'settings') await showSettings();
@@ -143,8 +141,6 @@ function pill(status) {
 async function showOverview() {
   const data = await api('/overview');
   const stats = data.stats || {};
-  const quotes = await api('/quotes');
-  const newQuotes = (quotes.quotes || []).filter(function (q) { return q.status === 'new'; }).length;
   const campaigns = await api('/campaigns');
   const recentCampaigns = campaigns.campaigns || [];
   $('#pageContent').innerHTML =
@@ -153,29 +149,13 @@ async function showOverview() {
       '<div class="stat"><div class="stat-top">CAMPAIGNS <span class="stat-icon">▤</span></div><strong>' + Number(stats.campaigns || 0) + '</strong><small>Stored in Cloudflare D1</small></div>' +
       '<div class="stat"><div class="stat-top">RECIPIENTS <span class="stat-icon">♧</span></div><strong>' + Number(stats.recipients || 0) + '</strong><small>Across all campaigns</small></div>' +
       '<div class="stat"><div class="stat-top">SENT <span class="stat-icon">↗</span></div><strong>' + Number(stats.sent || 0) + '</strong><small>Reported by the mail queue</small></div>' +
-      '<div class="stat"><div class="stat-top">NEW ENQUIRIES <span class="stat-icon">⌑</span></div><strong>' + newQuotes + '</strong><small>Waiting for review</small></div>' +
     '</div>' +
     '<div class="columns"><div class="panel"><div class="panel-head"><h3>Recent campaigns</h3><button class="btn btn-light btn-small" data-page="campaigns">View all</button></div>' +
       (recentCampaigns.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>CAMPAIGN</th><th>RECIPIENTS</th><th>STATUS</th></tr></thead><tbody>' + recentCampaigns.slice(0,6).map(function (c) { return '<tr><td><b>' + escapeHtml(c.name) + '</b><br><span class="muted">' + escapeHtml(c.subject) + '</span></td><td>' + Number(c.total_recipients || 0) + '</td><td>' + pill(c.status) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="empty">No campaigns yet. Create a campaign for contacts who have permission to receive your email.</div>') +
     '</div><div class="panel"><div class="panel-head"><h3>Quick actions</h3><span class="muted">WORKSPACE</span></div>' +
-      '<div class="quick-row"><span class="quick-icon">⌑</span><div><b>Review quote enquiries</b><small>Incoming shipment requests</small></div><button data-page="quotes">OPEN →</button></div>' +
       '<div class="quick-row"><span class="quick-icon">✉</span><div><b>Configure mail sender</b><small>Connect Gmail or Zoho Mail</small></div><button data-page="settings">OPEN →</button></div>' +
       '<div class="quick-row"><span class="quick-icon">▤</span><div><b>Campaign history</b><small>Delivery and recipient records</small></div><button data-page="campaigns">OPEN →</button></div>' +
     '</div></div>';
-}
-async function showQuotes() {
-  const data = await api('/quotes');
-  const quotes = data.quotes || [];
-  $('#pageContent').innerHTML =
-    '<div class="welcome"><div><div class="kicker">CUSTOMER ENQUIRIES</div><h2>Quote enquiries</h2><p>Shipment enquiries received by the AIRVOX portal.</p></div><span class="status new">' + quotes.filter(function (q) { return q.status === 'new'; }).length + ' NEW</span></div>' +
-    '<div class="panel"><div class="panel-head"><h3>Incoming shipment requests</h3><span class="muted">' + quotes.length + ' RECORDS</span></div>' +
-    (quotes.length ? quotes.map(function (q) {
-      const details = [q.service, q.origin && q.destination ? q.origin + ' → ' + q.destination : (q.origin || q.destination), q.phone].filter(Boolean).join(' · ');
-      return '<article class="quote-card"><div class="quote-card-head"><div><h4>' + escapeHtml(q.name) + ' <span class="muted">/ ' + escapeHtml(q.company || 'No company listed') + '</span></h4><p>' + escapeHtml(details) + '</p></div>' + pill(q.status) + '</div>' +
-        '<div class="quote-meta"><a href="mailto:' + encodeURIComponent(q.email) + '">' + escapeHtml(q.email) + '</a><span>' + escapeHtml(new Date(q.created_at).toLocaleString()) + '</span></div>' +
-        (q.details ? '<p>' + escapeHtml(q.details) + '</p>' : '') +
-        '<div class="quote-actions">' + (q.status !== 'contacted' ? '<button data-action="quote-status" data-id="' + escapeHtml(q.id) + '" data-status="contacted">Mark contacted</button>' : '') + (q.status !== 'closed' ? '<button data-action="quote-status" data-id="' + escapeHtml(q.id) + '" data-status="closed">Close enquiry</button>' : '') + '</div></article>';
-    }).join('') : '<div class="empty">No quote enquiries have arrived yet.</div>') + '</div>';
 }
 function showOutreach() {
   $('#pageContent').innerHTML =
@@ -390,13 +370,6 @@ async function handleAction(action, id, status) {
     try { await showCampaignDetail(id); }
     catch (error) { toast(error.message); }
     return;
-  }
-  if (action === 'quote-status') {
-    try {
-      await api('/quotes/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ status: status }) });
-      toast('Enquiry status updated.');
-      await navigate('quotes');
-    } catch (error) { toast(error.message); }
   }
 }
 async function logout() {
