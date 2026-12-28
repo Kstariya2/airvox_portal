@@ -183,135 +183,181 @@ const DEFAULT_EMAIL_TEMPLATE_GROWTH_HTML = `<!doctype html>
 @media screen and (max-width:640px){
   .av-wrap{width:100%!important}
   .av-pad{padding-left:20px!important;padding-right:20px!important}
-  .av-hero-title{font-size:32px!important;line-height:1.12!important}
-  .av-stack{display:block!important;width:100%!important}
-  .av-service-cell{display:block!important;width:100%!important;padding:8px 0!important}
-  .av-contact-cell{display:block!important;width:100%!important;padding:8px 0!important;border-right:0!important;border-bottom:1px solid #e5eaf0!important}
+  .av-title{font-size:34px!important;line-height:1.08!important}
+  .av-route-step{display:block!important;width:100%!important;padding:8px 0!important;text-align:left!important}
+  .av-service{display:block!important;width:100%!important;padding:7px 0!important}
+  .av-contact{display:block!important;width:100%!important;padding:9px 0!important;border-right:0!important;border-bottom:1px solid #e8edf1!important}
 }
 </style>
 </head>
-<body style="margin:0;padding:0;background:#edf2f7;font-family:Arial,Helvetica,sans-serif;color:#10233e">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#edf2f7">
-<tr><td align="center" style="padding:24px 10px">
-<table role="presentation" class="av-wrap" width="640" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:640px;background:#ffffff;border-collapse:separate;border-spacing:0">
-<tr><td height="6" bgcolor="#f26722" style="height:6px;background:#f26722;font-size:0;line-height:0">&nbsp;</td></tr>
+<body style="margin:0;padding:0;background:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#12253a">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff" style="width:100%;background:#ffffff">
+<tr><td align="center" style="padding:0;margin:0">
+<table role="presentation" class="av-wrap" width="680" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:680px;background:#ffffff;border-collapse:collapse">
 
-<tr><td class="av-pad" style="padding:24px 34px 20px">
+<tr><td height="5" bgcolor="#f26722" style="height:5px;background:#f26722;font-size:0;line-height:0">&nbsp;</td></tr>
+
+<!-- Brand header -->
+<tr><td class="av-pad" style="padding:24px 34px 22px;background:#ffffff">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
 <tr>
-<td valign="middle"><img src="{{logo_src}}" width="152" alt="AIRVOX Logistics" style="display:block;width:152px;max-width:100%;height:auto;border:0"></td>
-<td align="right" valign="middle" style="color:#68778b;font-size:9px;font-weight:bold;letter-spacing:1.2px;line-height:1.8">AIR FREIGHT<br>OCEAN FREIGHT<br>LAND &amp; CUSTOMS</td>
+<td valign="middle"><img src="{{logo_src}}" width="148" alt="AIRVOX Logistics" style="display:block;width:148px;max-width:100%;height:auto;border:0"></td>
+<td align="right" valign="middle" style="color:#617184;font-size:9px;font-weight:bold;letter-spacing:1.1px;line-height:1.9">AIR FREIGHT<br>OCEAN FREIGHT<br>ROAD &amp; CUSTOMS</td>
 </tr>
 </table>
 </td></tr>
 
-<tr><td class="av-pad" style="padding:0 22px">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#10233e" style="background:#10233e;border-radius:12px">
-<tr><td style="padding:34px 30px 30px">
-<div style="display:inline-block;padding:7px 10px;background:#253c59;border:1px solid #40536a;border-radius:3px;color:#ffb17c;font-size:9px;font-weight:bold;letter-spacing:1.8px">LOGISTICS THAT MOVES WITH YOU</div>
-<h1 class="av-hero-title" style="margin:18px 0 12px;color:#ffffff;font-size:43px;line-height:1.06;letter-spacing:-1.2px;font-weight:bold">Your cargo.<br><span style="color:#ff8a42">A smarter way</span><br>forward.</h1>
-<p style="margin:0;color:#d2dbe6;font-size:14px;line-height:1.7;max-width:470px">Freight solutions shaped around your route, timeline and business requirements.</p>
-<div style="padding-top:24px">{{cta_html}}</div>
+<!-- Signature hero -->
+<tr><td bgcolor="#10243b" style="background:#10243b">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+<tr><td style="padding:38px 36px 34px">
+<div style="color:#ff9a67;font-size:9px;font-weight:bold;letter-spacing:2.2px">AIRVOX LOGISTICS &nbsp; / &nbsp; GLOBAL FREIGHT</div>
+<h1 class="av-title" style="margin:17px 0 13px;color:#ffffff;font-size:47px;line-height:1.04;letter-spacing:-1.8px;font-weight:bold">Go further.<br><span style="color:#ff8a42">We'll move</span><br>the details.</h1>
+<p style="margin:0;max-width:470px;color:#d4deea;font-size:14px;line-height:1.75">A clearer way to move cargo across borders, with freight solutions shaped around your business.</p>
+</td></tr>
+<tr><td style="padding:0 36px 30px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-top:1px solid #3b5066">
+<tr>
+<td class="av-route-step" width="33%" style="padding:14px 8px 0 0;color:#ffffff;font-size:10px;font-weight:bold;letter-spacing:1px">
+<span style="color:#ff8a42;font-size:15px">●</span><br><span style="display:block;padding-top:6px;color:#aebdca;font-size:8px;font-weight:normal;letter-spacing:1.2px">01 &nbsp; PLAN</span>
+</td>
+<td class="av-route-step" width="34%" align="center" style="padding:14px 4px 0;color:#ffffff;font-size:10px;font-weight:bold;letter-spacing:1px">
+<span style="color:#ff8a42;font-size:15px">◆</span><br><span style="display:block;padding-top:6px;color:#aebdca;font-size:8px;font-weight:normal;letter-spacing:1.2px">02 &nbsp; MOVE</span>
+</td>
+<td class="av-route-step" width="33%" align="right" style="padding:14px 0 0 8px;color:#ffffff;font-size:10px;font-weight:bold;letter-spacing:1px">
+<span style="color:#ff8a42;font-size:15px">●</span><br><span style="display:block;padding-top:6px;color:#aebdca;font-size:8px;font-weight:normal;letter-spacing:1.2px">03 &nbsp; DELIVER</span>
+</td>
+</tr>
+</table>
+</td></tr>
+</table>
+</td></tr>
+
+<!-- Full-width freight visual -->
+<tr><td style="padding:0;background:#ffffff">
+<img src="https://images.unsplash.com/photo-1494412519320-aa613dfb7738?auto=format&amp;fit=crop&amp;w=1360&amp;q=85" width="680" alt="Aerial view of international cargo containers" style="display:block;width:100%;max-width:680px;height:auto;border:0">
+</td></tr>
+
+<!-- Message -->
+<tr><td class="av-pad" style="padding:34px 36px 12px;background:#ffffff">
+<div style="color:#f26722;font-size:9px;font-weight:bold;letter-spacing:2px">BUILT AROUND YOUR BUSINESS</div>
+<h2 style="margin:10px 0 12px;color:#10243b;font-size:25px;line-height:1.2;letter-spacing:-.6px">A better route starts<br>with the right partner.</h2>
+<div style="color:#536477;font-size:13px;line-height:1.85">{{body_html}}</div>
+</td></tr>
+
+<!-- Route graphic -->
+<tr><td class="av-pad" style="padding:23px 36px 10px;background:#ffffff">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#fff7f1" style="background:#fff7f1;border-left:3px solid #f26722">
+<tr><td style="padding:15px 17px">
+<div style="color:#a65a34;font-size:8px;font-weight:bold;letter-spacing:1.6px">THE AIRVOX APPROACH</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:9px">
+<tr>
+<td width="33%" valign="middle" style="color:#10243b;font-size:11px;font-weight:bold">Your origin</td>
+<td width="34%" align="center" valign="middle" style="color:#f26722;font-size:19px;font-weight:bold">······➜</td>
+<td width="33%" align="right" valign="middle" style="color:#10243b;font-size:11px;font-weight:bold">Your market</td>
+</tr>
+</table>
+<div style="margin-top:7px;color:#7c6c63;font-size:10px;line-height:1.6">One coordinated journey, with the right freight option for the shipment.</div>
+</td></tr>
+</table>
+</td></tr>
+
+<!-- Services -->
+<tr><td class="av-pad" style="padding:29px 36px 0;background:#ffffff">
+<div style="color:#f26722;font-size:9px;font-weight:bold;letter-spacing:2px">THE RIGHT WAY TO MOVE</div>
+<h2 style="margin:8px 0 15px;color:#10243b;font-size:21px;line-height:1.25">One partner. Four ways forward.</h2>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+<tr>
+<td class="av-service" width="50%" valign="top" style="padding:0 10px 15px 0">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-top:2px solid #f26722">
+<tr><td style="padding:12px 0 0">
+<div style="color:#f26722;font-size:9px;font-weight:bold;letter-spacing:1px">01 &nbsp; / &nbsp; AIR</div>
+<div style="margin-top:5px;color:#10243b;font-size:14px;font-weight:bold">Air Freight</div>
+<div style="margin-top:5px;color:#69798a;font-size:11px;line-height:1.65">For time-sensitive and priority cargo.</div>
+</td></tr></table>
+</td>
+<td class="av-service" width="50%" valign="top" style="padding:0 0 15px 10px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-top:2px solid #d7e0e8">
+<tr><td style="padding:12px 0 0">
+<div style="color:#f26722;font-size:9px;font-weight:bold;letter-spacing:1px">02 &nbsp; / &nbsp; OCEAN</div>
+<div style="margin-top:5px;color:#10243b;font-size:14px;font-weight:bold">Ocean Freight</div>
+<div style="margin-top:5px;color:#69798a;font-size:11px;line-height:1.65">FCL and LCL shipping options.</div>
+</td></tr></table>
+</td>
+</tr>
+<tr>
+<td class="av-service" width="50%" valign="top" style="padding:0 10px 0 0">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-top:2px solid #d7e0e8">
+<tr><td style="padding:12px 0 0">
+<div style="color:#f26722;font-size:9px;font-weight:bold;letter-spacing:1px">03 &nbsp; / &nbsp; ROAD</div>
+<div style="margin-top:5px;color:#10243b;font-size:14px;font-weight:bold">Road Transportation</div>
+<div style="margin-top:5px;color:#69798a;font-size:11px;line-height:1.65">Domestic and cross-border coordination.</div>
+</td></tr></table>
+</td>
+<td class="av-service" width="50%" valign="top" style="padding:0 0 0 10px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-top:2px solid #d7e0e8">
+<tr><td style="padding:12px 0 0">
+<div style="color:#f26722;font-size:9px;font-weight:bold;letter-spacing:1px">04 &nbsp; / &nbsp; SUPPORT</div>
+<div style="margin-top:5px;color:#10243b;font-size:14px;font-weight:bold">Customs &amp; Warehousing</div>
+<div style="margin-top:5px;color:#69798a;font-size:11px;line-height:1.65">Documentation, clearance and storage.</div>
+</td></tr></table>
+</td>
+</tr>
+</table>
+</td></tr>
+
+<!-- Call to action and attachments -->
+<tr><td class="av-pad" style="padding:30px 36px 0;background:#ffffff">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#10243b" style="background:#10243b">
+<tr><td style="padding:22px 22px 23px">
+<div style="color:#ff9a67;font-size:8px;font-weight:bold;letter-spacing:1.8px">LET'S GET YOUR NEXT SHIPMENT MOVING</div>
+<div style="margin:8px 0 14px;color:#ffffff;font-size:19px;font-weight:bold;line-height:1.3">Have cargo to move?</div>
+{{cta_html}}
+</td></tr>
+</table>
+<div style="padding-top:14px">{{attachment_url_html}}</div>
+<div style="padding-top:9px">{{attachments_html}}</div>
+</td></tr>
+
+<!-- Contact -->
+<tr><td class="av-pad" style="padding:29px 36px 0;background:#ffffff">
+<div style="color:#f26722;font-size:9px;font-weight:bold;letter-spacing:2px">A DIRECT LINE TO AIRVOX</div>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:11px;border-top:1px solid #e5eaf0;border-bottom:1px solid #e5eaf0">
+<tr>
+<td class="av-contact" width="32%" valign="top" style="padding:14px 9px 14px 0;border-right:1px solid #e5eaf0">
+<div style="color:#8a96a5;font-size:8px;font-weight:bold;letter-spacing:1px">CALL</div>
+<a href="tel:+918700938034" style="display:block;margin-top:6px;color:#10243b;font-size:11px;font-weight:bold;text-decoration:none">+91 8700938034</a>
+</td>
+<td class="av-contact" width="40%" valign="top" style="padding:14px 9px;border-right:1px solid #e5eaf0">
+<div style="color:#8a96a5;font-size:8px;font-weight:bold;letter-spacing:1px">EMAIL</div>
+<a href="mailto:airvoxlogistics@gmail.com" style="display:block;margin-top:6px;color:#10243b;font-size:10px;font-weight:bold;text-decoration:none;overflow-wrap:anywhere">airvoxlogistics@gmail.com</a>
+</td>
+<td class="av-contact" width="28%" valign="top" style="padding:14px 0 14px 9px">
+<div style="color:#8a96a5;font-size:8px;font-weight:bold;letter-spacing:1px">WEBSITE</div>
+<a href="https://airvoxlogistics.co.in" style="display:block;margin-top:6px;color:#10243b;font-size:10px;font-weight:bold;text-decoration:none">airvoxlogistics.co.in</a>
+</td>
+</tr>
+</table>
+</td></tr>
+
+<!-- Compact footer -->
+<tr><td class="av-pad" style="padding:23px 36px 20px;background:#ffffff">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+<tr>
+<td valign="middle" style="color:#10243b;font-size:11px;font-weight:bold;letter-spacing:1.2px">AIRVOX LOGISTICS</td>
+<td align="right" valign="middle" style="color:#8a96a5;font-size:9px">Move The World Without Limits.</td>
+</tr>
+<tr><td colspan="2" style="padding-top:14px;color:#8995a3;font-size:10px;line-height:1.7">{{unsubscribe_html}}</td></tr>
+</table>
 </td></tr>
 <tr><td height="5" bgcolor="#f26722" style="height:5px;background:#f26722;font-size:0;line-height:0">&nbsp;</td></tr>
-</table>
-</td></tr>
-
-<tr><td class="av-pad" style="padding:20px 22px 0">
-<img src="https://images.unsplash.com/photo-1494412519320-aa613dfb7738?auto=format&amp;fit=crop&amp;w=1200&amp;q=82" width="596" alt="Cargo containers and international freight operations" style="display:block;width:100%;max-width:596px;height:auto;border:0;border-radius:9px">
-</td></tr>
-
-<tr><td class="av-pad" style="padding:27px 34px 8px">
-<div style="color:#f26722;font-size:9px;font-weight:bold;letter-spacing:2px">A PERSONAL INTRODUCTION FROM AIRVOX</div>
-<h2 style="margin:9px 0 10px;color:#10233e;font-size:23px;line-height:1.25;letter-spacing:-.4px">Let's get your next shipment moving.</h2>
-<div style="color:#536176;font-size:13px;line-height:1.8">{{body_html}}</div>
-</td></tr>
-
-<tr><td class="av-pad" style="padding:22px 34px 0">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-<tr><td>
-<div style="color:#f26722;font-size:9px;font-weight:bold;letter-spacing:1.8px">WHAT WE CAN HELP WITH</div>
-<h2 style="margin:8px 0 14px;color:#10233e;font-size:20px;line-height:1.3">One logistics partner. Multiple ways to move.</h2>
-</td></tr>
-<tr>
-<td class="av-service-cell" width="50%" valign="top" style="padding:0 7px 10px 0">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f4f7fa" style="background:#f4f7fa;border:1px solid #e6ebf0;border-radius:7px"><tr><td style="padding:15px">
-<div style="color:#f26722;font-size:10px;font-weight:bold;letter-spacing:1px">01 / AIR</div>
-<div style="margin-top:5px;color:#10233e;font-size:14px;font-weight:bold">Air Freight</div>
-<div style="margin-top:5px;color:#68778b;font-size:11px;line-height:1.6">For time-sensitive cargo and priority shipments.</div>
-</td></tr></table>
-</td>
-<td class="av-service-cell" width="50%" valign="top" style="padding:0 0 10px 7px">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f4f7fa" style="background:#f4f7fa;border:1px solid #e6ebf0;border-radius:7px"><tr><td style="padding:15px">
-<div style="color:#f26722;font-size:10px;font-weight:bold;letter-spacing:1px">02 / OCEAN</div>
-<div style="margin-top:5px;color:#10233e;font-size:14px;font-weight:bold">Ocean Freight</div>
-<div style="margin-top:5px;color:#68778b;font-size:11px;line-height:1.6">FCL and LCL shipping options for your cargo.</div>
-</td></tr></table>
-</td>
-</tr>
-<tr>
-<td class="av-service-cell" width="50%" valign="top" style="padding:0 7px 0 0">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f4f7fa" style="background:#f4f7fa;border:1px solid #e6ebf0;border-radius:7px"><tr><td style="padding:15px">
-<div style="color:#f26722;font-size:10px;font-weight:bold;letter-spacing:1px">03 / LAND</div>
-<div style="margin-top:5px;color:#10233e;font-size:14px;font-weight:bold">Road Transportation</div>
-<div style="margin-top:5px;color:#68778b;font-size:11px;line-height:1.6">Domestic and cross-border transport coordination.</div>
-</td></tr></table>
-</td>
-<td class="av-service-cell" width="50%" valign="top" style="padding:0 0 0 7px">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f4f7fa" style="background:#f4f7fa;border:1px solid #e6ebf0;border-radius:7px"><tr><td style="padding:15px">
-<div style="color:#f26722;font-size:10px;font-weight:bold;letter-spacing:1px">04 / SUPPORT</div>
-<div style="margin-top:5px;color:#10233e;font-size:14px;font-weight:bold">Customs &amp; Warehousing</div>
-<div style="margin-top:5px;color:#68778b;font-size:11px;line-height:1.6">Documentation, clearance and storage support.</div>
-</td></tr></table>
-</td>
-</tr>
-</table>
-</td></tr>
-
-<tr><td class="av-pad" style="padding:24px 34px 0">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#fff7f1" style="background:#fff7f1;border-left:4px solid #f26722">
-<tr><td style="padding:16px 18px">
-<div style="color:#10233e;font-size:14px;font-weight:bold">Planning an import or export shipment?</div>
-<p style="margin:6px 0 0;color:#68778b;font-size:12px;line-height:1.7">Share your origin, destination and cargo details. Our team can review the requirement and discuss a suitable freight option.</p>
-</td></tr>
-</table>
-<div style="padding-top:13px">{{attachment_url_html}}</div>
-<div style="padding-top:10px">{{attachments_html}}</div>
-</td></tr>
-
-<tr><td class="av-pad" style="padding:25px 34px 0">
-<div style="color:#10233e;font-size:10px;font-weight:bold;letter-spacing:1.5px">LET'S TALK LOGISTICS</div>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:10px;border-top:1px solid #e5eaf0;border-bottom:1px solid #e5eaf0">
-<tr>
-<td class="av-contact-cell" width="33%" valign="top" style="padding:14px 9px 14px 0;border-right:1px solid #e5eaf0">
-<div style="color:#8a96a5;font-size:8px;font-weight:bold;letter-spacing:1.1px">CALL</div>
-<a href="tel:+918700938034" style="display:block;margin-top:6px;color:#10233e;font-size:11px;font-weight:bold;text-decoration:none">+91 8700938034</a>
-</td>
-<td class="av-contact-cell" width="39%" valign="top" style="padding:14px 9px;border-right:1px solid #e5eaf0">
-<div style="color:#8a96a5;font-size:8px;font-weight:bold;letter-spacing:1.1px">EMAIL</div>
-<a href="mailto:airvoxlogistics@gmail.com" style="display:block;margin-top:6px;color:#10233e;font-size:10px;font-weight:bold;text-decoration:none;overflow-wrap:anywhere">airvoxlogistics@gmail.com</a>
-</td>
-<td class="av-contact-cell" width="28%" valign="top" style="padding:14px 0 14px 9px">
-<div style="color:#8a96a5;font-size:8px;font-weight:bold;letter-spacing:1.1px">WEBSITE</div>
-<a href="https://airvoxlogistics.co.in" style="display:block;margin-top:6px;color:#10233e;font-size:10px;font-weight:bold;text-decoration:none">airvoxlogistics.co.in</a>
-</td>
-</tr>
-</table>
-</td></tr>
-
-<tr><td class="av-pad" style="padding:20px 34px 25px">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-<tr><td style="color:#10233e;font-size:11px;font-weight:bold;letter-spacing:1px">AIRVOX LOGISTICS</td></tr>
-<tr><td style="padding-top:6px;color:#8995a3;font-size:10px;line-height:1.7">Move The World Without Limits.</td></tr>
-<tr><td style="padding-top:14px;color:#8995a3;font-size:10px;line-height:1.7">{{unsubscribe_html}}</td></tr>
-</table>
-</td></tr>
 </table>
 </td></tr>
 </table>
 {{tracking_pixel}}
 </body>
 </html>`;
+
 
 function sanitizeEmailTemplateHtml(value:string):string {
  let html=String(value||'').slice(0,50000);
@@ -608,7 +654,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (path === '/email-templates' && method === 'GET') {
     await env.DB.prepare("INSERT OR IGNORE INTO email_templates(id,name,html,is_builtin,is_default,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
       .bind('builtin-airvox-minimal','AIRVOX Minimal',DEFAULT_EMAIL_TEMPLATE_HTML,1,1,user.id,now(),now()).run();
-    await env.DB.prepare("INSERT OR IGNORE INTO email_templates(id,name,html,is_builtin,is_default,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+    await env.DB.prepare("INSERT INTO email_templates(id,name,html,is_builtin,is_default,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,html=excluded.html,is_builtin=1,updated_at=excluded.updated_at")
       .bind('builtin-airvox-growth','AIRVOX Growth',DEFAULT_EMAIL_TEMPLATE_GROWTH_HTML,1,0,user.id,now(),now()).run();
     const rows=await env.DB.prepare('SELECT id,name,html,is_builtin,is_default,created_at,updated_at FROM email_templates ORDER BY is_default DESC,is_builtin DESC,name COLLATE NOCASE ASC').all<any>();
     return json({templates:rows.results||[]});
