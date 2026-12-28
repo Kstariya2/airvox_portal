@@ -575,11 +575,16 @@ async function submitCampaign(event){
 async function showCampaigns() {
   const data = await api('/campaigns');
   const campaigns = data.campaigns || [];
+  const isAdmin = currentUser && currentUser.role === 'admin';
   $('#pageContent').innerHTML =
     '<div class="welcome"><div><div class="kicker">OUTREACH ACTIVITY</div><h2>Campaign history</h2><p>Delivery and optional open-detection status for each campaign.</p></div><button class="btn btn-primary" data-page="outreach">＋ New campaign</button></div>' +
+    (isAdmin ? '<div class="mail-note">Admin cleanup: completed or failed campaigns can be permanently deleted with their stored recipient and attachment records. Opt-out records are kept separately.</div>' : '') +
     '<div class="panel"><div class="panel-head"><h3>All campaigns</h3><span class="muted">' + campaigns.length + ' RECORDS</span></div>' +
-    (campaigns.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>CAMPAIGN</th><th>RECIPIENTS</th><th>SENT</th><th>OPENED</th><th>FAILED</th><th>STATUS</th><th>CREATED</th><th></th></tr></thead><tbody>' +
-      campaigns.map(function (c) { return '<tr><td><b>' + escapeHtml(c.name) + '</b><br><span class="muted">' + escapeHtml(c.subject) + '</span></td><td>' + Number(c.total_recipients || 0) + '</td><td>' + Number(c.sent_count || 0) + '</td><td>' + (c.track_opens ? Number(c.opened_count || 0) + ' / ' + Number(c.total_recipients || 0) : 'Off') + '</td><td>' + Number(c.failed_count || 0) + '</td><td>' + pill(c.status) + '</td><td>' + escapeHtml(new Date(c.created_at).toLocaleDateString()) + '</td><td><button class="btn btn-light btn-small" data-action="campaign-detail" data-id="' + escapeHtml(c.id) + '">Recipients</button></td></tr>'; }).join('') +
+    (campaigns.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>CAMPAIGN</th><th>RECIPIENTS</th><th>SENT</th><th>OPENED</th><th>FAILED</th><th>STATUS</th><th>CREATED</th><th>ACTIONS</th></tr></thead><tbody>' +
+      campaigns.map(function (c) {
+        const canDelete = isAdmin && ['completed', 'failed'].includes(String(c.status));
+        return '<tr><td><b>' + escapeHtml(c.name) + '</b><br><span class="muted">' + escapeHtml(c.subject) + '</span></td><td>' + Number(c.total_recipients || 0) + '</td><td>' + Number(c.sent_count || 0) + '</td><td>' + (c.track_opens ? Number(c.opened_count || 0) + ' / ' + Number(c.total_recipients || 0) : 'Off') + '</td><td>' + Number(c.failed_count || 0) + '</td><td>' + pill(c.status) + '</td><td>' + escapeHtml(new Date(c.created_at).toLocaleDateString()) + '</td><td><div class="campaign-row-actions"><button class="btn btn-light btn-small" data-action="campaign-detail" data-id="' + escapeHtml(c.id) + '">Recipients</button>' + (canDelete ? '<button class="btn btn-danger btn-small" data-action="campaign-delete" data-id="' + escapeHtml(c.id) + '">Delete</button>' : '') + '</div></td></tr>';
+      }).join('') +
     '</tbody></table></div>' : '<div class="empty">No campaigns yet. Start by writing a relevant message for approved recipients.</div>') + '</div>';
 }
 async function showCampaignDetail(campaignId) {
@@ -588,8 +593,9 @@ async function showCampaignDetail(campaignId) {
   const recipients = data.recipients || [];
   const attachments = data.attachments || [];
   const opened = recipients.filter(function (r) { return !!r.first_opened_at; }).length;
+  const canDelete = currentUser && currentUser.role === 'admin' && ['completed', 'failed'].includes(String(campaign.status));
   $('#pageContent').innerHTML =
-    '<div class="welcome"><div><div class="kicker">RECIPIENT DELIVERY</div><h2>' + escapeHtml(campaign.name || 'Campaign details') + '</h2><p>' + escapeHtml(campaign.subject || '') + '</p></div><button class="btn btn-light" data-page="campaigns">← All campaigns</button></div>' +
+    '<div class="welcome"><div><div class="kicker">RECIPIENT DELIVERY</div><h2>' + escapeHtml(campaign.name || 'Campaign details') + '</h2><p>' + escapeHtml(campaign.subject || '') + '</p></div><div class="campaign-header-actions"><button class="btn btn-light" data-page="campaigns">← All campaigns</button>' + (canDelete ? '<button class="btn btn-danger btn-small" data-action="campaign-delete" data-id="' + escapeHtml(campaign.id) + '">Delete campaign</button>' : '') + '</div></div>' +
     '<div class="stats">' +
       '<div class="stat"><div class="stat-top">RECIPIENTS</div><strong>' + recipients.length + '</strong><small>Individual messages</small></div>' +
       '<div class="stat"><div class="stat-top">SENT</div><strong>' + Number(campaign.sent_count || 0) + '</strong><small>Accepted by the SMTP server</small></div>' +
@@ -870,6 +876,18 @@ async function handleAction(action, id, status, value) {
   if (action === 'campaign-detail') {
     try { await showCampaignDetail(id); }
     catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === 'campaign-delete') {
+    const confirmed = window.confirm('Permanently delete this completed campaign and its stored recipient/attachment records? This cannot be undone. The unsubscribe and suppression list will remain untouched.');
+    if (!confirmed) return;
+    try {
+      await api('/campaigns/' + encodeURIComponent(id), { method: 'DELETE', body: '{}' });
+      toast('Campaign and stored records deleted.');
+      await navigate('campaigns');
+    } catch (error) {
+      toast(error.message);
+    }
     return;
   }
   if (action === 'copy-temp-password') {
