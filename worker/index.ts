@@ -9,7 +9,7 @@ interface Env {
   UNSUBSCRIBE_SECRET: string;
 }
 
-type User = { id: string; email: string; role: string };
+type User = { id: string; email: string; username: string | null; display_name: string | null; role: string; is_active: number; must_change_password: number };
 type MailConfig = {
   provider: string; sender_name: string; sender_address: string; smtp_host: string;
   smtp_port: number; encrypted_password: string; password_iv: string;
@@ -46,6 +46,12 @@ function safeEqual(a: string, b: string) {
   const aa = encoder.encode(a); const bb = encoder.encode(b);
   if (aa.length !== bb.length) return false;
   let diff = 0; for (let i = 0; i < aa.length; i++) diff |= aa[i] ^ bb[i]; return diff === 0;
+}
+function temporaryPassword() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).split('+').join('-').split('/').join('_').replace(/=+$/g, '');
 }
 async function sha256(value: string) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))); }
 async function passwordHash(password: string, salt: Uint8Array) {
@@ -212,7 +218,7 @@ async function currentUser(request: Request, env: Env): Promise<User | null> {
   const token = cookieValue(request, COOKIE);
   if (!token) return null;
   const tokenHash = await sha256(token);
-  const row = await env.DB.prepare(`SELECT users.id, users.email, users.role FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>?`).bind(tokenHash, Math.floor(Date.now() / 1000)).first<User>();
+  const row = await env.DB.prepare(`SELECT users.id, users.email, users.username, users.display_name, users.role, users.is_active, users.must_change_password FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>? AND users.is_active=1`).bind(tokenHash, Math.floor(Date.now() / 1000)).first<User>();
   return row || null;
 }
 async function requireUser(request: Request, env: Env) {
@@ -230,7 +236,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (path === '/status' && method === 'GET') {
     const userCount = await env.DB.prepare('SELECT COUNT(*) AS count FROM users').first<{ count: number }>();
     const user = await currentUser(request, env);
-    return json({ initialized: (userCount?.count || 0) > 0, authenticated: !!user, user: user ? { id: user.id, email: user.email } : undefined });
+    return json({ initialized: (userCount?.count || 0) > 0, authenticated: !!user, user: user ? { id: user.id, email: user.role === 'admin' ? user.email : null, username: user.username, displayName: user.display_name, role: user.role, mustChangePassword: !!user.must_change_password } : undefined });
   }
 
   if (path === '/quote' && method === 'POST') {
@@ -277,27 +283,27 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
   if (path === '/login' && method === 'POST') {
-    const input = await body<{ email: string; password: string }>(request);
-    const email = String(input.email || '').trim().toLowerCase();
+    const input = await body<{ identifier?: string; email?: string; password: string }>(request);
+    const identifier = String(input.identifier || input.email || '').trim().toLowerCase().slice(0, 254);
     const password = String(input.password || '');
-    if (!validEmail(email) || !password) return fail('Email or password is incorrect.', 401);
+    if (!identifier || !password) return fail('Email/username or password is incorrect.', 401);
     const t = Math.floor(Date.now() / 1000);
-    const attempt = await env.DB.prepare('SELECT attempts,window_started_at,blocked_until FROM login_attempts WHERE email=?').bind(email).first<any>();
+    const attempt = await env.DB.prepare('SELECT attempts,window_started_at,blocked_until FROM login_attempts WHERE email=?').bind(identifier).first<any>();
     if (attempt?.blocked_until > t) return fail('Too many login attempts. Try again later.', 429);
-    const user = await env.DB.prepare('SELECT * FROM users WHERE email=?').bind(email).first<any>();
+    const user = await env.DB.prepare('SELECT * FROM users WHERE (email=? COLLATE NOCASE OR username=? COLLATE NOCASE) AND is_active=1 LIMIT 1').bind(identifier, identifier).first<any>();
     const candidate = user ? await passwordHash(password, fromB64(user.password_salt)) : await passwordHash(password, new Uint8Array(16));
     const valid = !!user && safeEqual(toB64(candidate), user.password_hash);
     if (!valid) {
       const windowStarted = !attempt || t - attempt.window_started_at > 900 ? t : attempt.window_started_at;
       const attempts = !attempt || t - attempt.window_started_at > 900 ? 1 : (attempt.attempts || 0) + 1;
       const blockedUntil = attempts >= 5 ? t + 900 : 0;
-      await env.DB.prepare('INSERT INTO login_attempts(email,attempts,window_started_at,blocked_until) VALUES(?,?,?,?) ON CONFLICT(email) DO UPDATE SET attempts=excluded.attempts,window_started_at=excluded.window_started_at,blocked_until=excluded.blocked_until').bind(email, attempts, windowStarted, blockedUntil).run();
-      return fail('Email or password is incorrect.', 401);
+      await env.DB.prepare('INSERT INTO login_attempts(email,attempts,window_started_at,blocked_until) VALUES(?,?,?,?) ON CONFLICT(email) DO UPDATE SET attempts=excluded.attempts,window_started_at=excluded.window_started_at,blocked_until=excluded.blocked_until').bind(identifier, attempts, windowStarted, blockedUntil).run();
+      return fail('Email/username or password is incorrect.', 401);
     }
-    await env.DB.prepare('DELETE FROM login_attempts WHERE email=?').bind(email).run();
+    await env.DB.prepare('DELETE FROM login_attempts WHERE email=?').bind(identifier).run();
     const token = toB64(crypto.getRandomValues(new Uint8Array(32))).replace(/=+$/g, '');
     await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)').bind(await sha256(token), user.id, t + SESSION_SECONDS, now()).run();
-    return json({ user: { id: user.id, email: user.email } }, 200, { 'set-cookie': cookie(token, SESSION_SECONDS, request) });
+    return json({ success: true }, 200, { 'set-cookie': cookie(token, SESSION_SECONDS, request) });
   }
 
   if (path === '/logout' && method === 'POST') {
@@ -310,6 +316,85 @@ async function api(request: Request, env: Env): Promise<Response> {
 
   const user = await requireUser(request, env);
   if (!user) return fail('Please log in to continue.', 401);
+
+  if (user.must_change_password && !(path === '/change-password' && method === 'POST')) {
+    return fail('Change your temporary password before using the portal.', 403);
+  }
+
+  if (path === '/change-password' && method === 'POST') {
+    if (!user.must_change_password) return fail('No forced password change is pending.', 409);
+    const input = await body<{ newPassword: string; confirmPassword: string }>(request);
+    const newPassword = String(input.newPassword || '');
+    const confirmPassword = String(input.confirmPassword || '');
+    if (newPassword.length < 12 || newPassword.length > 128) return fail('Use a password between 12 and 128 characters.');
+    if (newPassword !== confirmPassword) return fail('The passwords do not match.');
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const hash = await passwordHash(newPassword, salt);
+    const token = cookieValue(request, COOKIE);
+    const tokenHash = await sha256(token);
+    await env.DB.prepare('UPDATE users SET password_hash=?,password_salt=?,must_change_password=0 WHERE id=?').bind(toB64(hash), toB64(salt), user.id).run();
+    await env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').bind(user.id, tokenHash).run();
+    return json({ success: true });
+  }
+
+  if ((path === '/team' || path.startsWith('/team/')) && user.role !== 'admin') {
+    return fail('Only administrators can manage team accounts.', 403);
+  }
+
+  if (path === '/team' && method === 'GET') {
+    const members = await env.DB.prepare("SELECT id,username,display_name,is_active,created_at FROM users WHERE role='staff' ORDER BY created_at DESC").all();
+    return json({ members: members.results });
+  }
+
+  if (path === '/team' && method === 'POST') {
+    const input = await body<{ displayName: string; username: string }>(request);
+    const displayName = String(input.displayName || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    const username = String(input.username || '').trim().toLowerCase();
+    if (displayName.length < 2) return fail('Enter the employee display name.');
+    if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(username)) return fail('Username must be 3–32 characters: letters, numbers, dots, underscores or hyphens.');
+    const duplicate = await env.DB.prepare('SELECT id FROM users WHERE username=? COLLATE NOCASE').bind(username).first<any>();
+    if (duplicate) return fail('That username is already in use.', 409);
+    const userId = id();
+    const temporary = temporaryPassword();
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const hash = await passwordHash(temporary, salt);
+    try {
+      await env.DB.prepare('INSERT INTO users(id,email,username,display_name,password_hash,password_salt,role,created_at,is_active,must_change_password,created_by) VALUES(?,?,?,?,?,?,?,?,1,1,?)')
+        .bind(userId, 'staff-' + userId + '@airvox.invalid', username, displayName, toB64(hash), toB64(salt), 'staff', now(), user.id).run();
+    } catch {
+      return fail('Could not create this staff account. Check the username and try again.', 409);
+    }
+    return json({ member: { id: userId, username, displayName, isActive: true }, temporaryPassword: temporary }, 201);
+  }
+
+  const resetTeamMatch = path.match(/^\/team\/([^/]+)\/reset-password$/);
+  if (resetTeamMatch && method === 'POST') {
+    const memberId = decodeURIComponent(resetTeamMatch[1]);
+    const member = await env.DB.prepare("SELECT id,username,display_name FROM users WHERE id=? AND role='staff'").bind(memberId).first<any>();
+    if (!member) return fail('Staff account not found.', 404);
+    const temporary = temporaryPassword();
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const hash = await passwordHash(temporary, salt);
+    await env.DB.prepare('UPDATE users SET password_hash=?,password_salt=?,must_change_password=1 WHERE id=?').bind(toB64(hash), toB64(salt), memberId).run();
+    await env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(memberId).run();
+    return json({ member: { id: member.id, username: member.username, displayName: member.display_name }, temporaryPassword: temporary });
+  }
+
+  const teamMemberMatch = path.match(/^\/team\/([^/]+)$/);
+  if (teamMemberMatch && method === 'PATCH') {
+    const memberId = decodeURIComponent(teamMemberMatch[1]);
+    const input = await body<{ active: boolean }>(request);
+    if (typeof input.active !== 'boolean') return fail('Choose whether the account should be active.');
+    const member = await env.DB.prepare("SELECT id FROM users WHERE id=? AND role='staff'").bind(memberId).first<any>();
+    if (!member) return fail('Staff account not found.', 404);
+    await env.DB.prepare('UPDATE users SET is_active=? WHERE id=?').bind(input.active ? 1 : 0, memberId).run();
+    if (!input.active) await env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(memberId).run();
+    return json({ success: true, active: input.active });
+  }
+
+  if ((path === '/quotes' || path.startsWith('/quotes/')) && user.role !== 'admin') {
+    return fail('This module is not available to staff accounts.', 403);
+  }
 
   if (path === '/quotes' && method === 'GET') {
     const quotes = await env.DB.prepare('SELECT id,name,email,phone,company,service,origin,destination,details,status,created_at FROM quote_requests ORDER BY created_at DESC LIMIT 100').all();
@@ -386,6 +471,8 @@ async function api(request: Request, env: Env): Promise<Response> {
     }
     return json({ campaignId, total: allowed.length, suppressed: recipients.length - allowed.length }, 201);
   }
+
+  if ((path === '/settings' || path === '/settings/test') && user.role !== 'admin') return fail('Only administrators can manage email settings.', 403);
 
   if (path === '/settings' && method === 'GET') {
     const s = await env.DB.prepare('SELECT provider,sender_name,sender_address,smtp_host,smtp_port,updated_at FROM email_settings WHERE id=1').first<any>();

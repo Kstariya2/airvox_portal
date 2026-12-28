@@ -4,6 +4,7 @@ let currentPage = 'overview';
 let currentUser = null;
 let initialStatus = null;
 let pageCache = {};
+let latestCredential = null;
 
 function escapeHtml(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -49,7 +50,7 @@ function renderAuth() {
         '<p>' + (setup ? 'Set up the private administrator account for your AIRVOX workspace. Your one-time setup token is separate from your portal password.' : 'Sign in to manage business outreach and configure your mail sender.') + '</p>' +
         '<form class="auth-form" id="authForm">' +
           (setup ? '<label>One-time setup token<input name="setupToken" required autocomplete="off" placeholder="Paste the setup token"></label>' : '') +
-          '<label>Admin email<input name="email" type="email" required autocomplete="username" maxlength="254" placeholder="you@company.com"></label>' +
+          '<label>' + (setup ? 'Admin email' : 'Admin email or staff username') + '<input name="' + (setup ? 'email' : 'identifier') + '" type="' + (setup ? 'email' : 'text') + '" required autocomplete="username" maxlength="254" placeholder="' + (setup ? 'admin@airvoxlogistics.co.in' : 'Enter email or username') + '"></label>' +
           '<label>' + (setup ? 'Create portal password' : 'Portal password') + '<input name="password" type="password" required minlength="' + (setup ? '12' : '1') + '" maxlength="128" autocomplete="' + (setup ? 'new-password' : 'current-password') + '" placeholder="' + (setup ? 'Use at least 12 characters' : 'Enter your password') + '"></label>' +
           '<button class="auth-submit" type="submit">' + (setup ? 'Create secure workspace' : 'Sign in to AIRVOX') + ' <span>↗</span></button>' +
         '</form>' +
@@ -69,7 +70,7 @@ function renderAuth() {
       if (setup) {
         await api('/setup', { method: 'POST', body: JSON.stringify({ setupToken: form.get('setupToken'), email: form.get('email'), password: form.get('password') }) });
       } else {
-        await api('/login', { method: 'POST', body: JSON.stringify({ email: form.get('email'), password: form.get('password') }) });
+        await api('/login', { method: 'POST', body: JSON.stringify({ identifier: form.get('identifier'), password: form.get('password') }) });
       }
       await boot();
     } catch (error) {
@@ -80,6 +81,12 @@ function renderAuth() {
   });
 }
 function shell() {
+  const isAdmin = currentUser.role === 'admin';
+  const displayName = currentUser.displayName || currentUser.username || currentUser.email || 'User';
+  const roleLabel = isAdmin ? 'Administrator' : 'Staff member';
+  const adminNavigation = isAdmin
+    ? '<button class="nav-btn" data-page="team"><span>♙</span> Team management</button><div class="side-label" style="margin-top:24px">CONFIGURATION</div><button class="nav-btn" data-page="settings"><span>⚙</span> Email settings</button>'
+    : '';
   $('#authRoot').classList.add('hidden');
   $('#appRoot').classList.remove('hidden');
   $('#appRoot').innerHTML =
@@ -89,9 +96,8 @@ function shell() {
       '<button class="nav-btn active" data-page="overview"><span>▦</span> Overview</button>' +
       '<button class="nav-btn" data-page="outreach"><span>✉</span> Email outreach</button>' +
       '<button class="nav-btn" data-page="campaigns"><span>▤</span> Campaign history</button>' +
-      '<div class="side-label" style="margin-top:24px">CONFIGURATION</div>' +
-      '<button class="nav-btn" data-page="settings"><span>⚙</span> Email settings</button>' +
-      '<div class="sidebar-bottom"><div class="user-badge">A</div><div class="user-info"><b>' + escapeHtml(currentUser.email) + '</b><small>Administrator</small></div><button class="logout" id="logoutBtn" title="Sign out">↗</button></div>' +
+      adminNavigation +
+      '<div class="sidebar-bottom"><div class="user-badge">' + escapeHtml(displayName.charAt(0).toUpperCase()) + '</div><div class="user-info"><b>' + escapeHtml(displayName) + '</b><small>' + roleLabel + '</small></div><button class="logout" id="logoutBtn" title="Sign out">↗</button></div>' +
     '</aside>' +
     '<main class="main">' +
       '<header class="topbar"><div class="topbar-left"><button class="mobile-nav" id="mobileNav" aria-label="Open navigation">☰</button><div><div class="kicker">AIRVOX LOGISTICS / OPERATIONS</div><h1 id="pageTitle">Overview</h1></div></div><div class="topbar-right"><span class="online">PRIVATE WORKSPACE</span><a class="btn btn-light btn-small" href="/portal.html">Portal home ↗</a></div></header>' +
@@ -102,7 +108,7 @@ function shell() {
     const nav = event.target.closest('[data-page]');
     if (nav) { navigate(nav.dataset.page); return; }
     const action = event.target.closest('[data-action]');
-    if (action) handleAction(action.dataset.action, action.dataset.id || '', action.dataset.status || '');
+    if (action) handleAction(action.dataset.action, action.dataset.id || '', action.dataset.status || '', action.dataset.value || '');
   });
   $('#mobileNav').addEventListener('click', function () { $('#sidebar').classList.toggle('open'); });
   $('#logoutBtn').addEventListener('click', logout);
@@ -113,6 +119,7 @@ async function boot() {
     if (!initialStatus.authenticated) { renderAuth(); return; }
     currentUser = initialStatus.user;
     shell();
+    if (currentUser.mustChangePassword) { await showPasswordChange(); return; }
     await navigate(currentPage);
   } catch (error) {
     $('#authRoot').innerHTML = '<div class="auth-card"><h1>Portal unavailable</h1><p>' + escapeHtml(error.message) + '</p><a href="/portal.html" style="color:#267ca1">Reload portal</a></div>';
@@ -120,8 +127,13 @@ async function boot() {
   }
 }
 async function navigate(page) {
+  if (currentUser && currentUser.mustChangePassword) { await showPasswordChange(); return; }
+  if (currentUser && currentUser.role !== 'admin' && (page === 'settings' || page === 'team')) {
+    toast('This page is available to administrators only.');
+    page = 'overview';
+  }
   currentPage = page;
-  const names = { overview: 'Overview', outreach: 'Email outreach', campaigns: 'Campaign history', settings: 'Email settings' };
+  const names = { overview: 'Overview', outreach: 'Email outreach', campaigns: 'Campaign history', team: 'Team management', settings: 'Email settings' };
   $('#pageTitle').textContent = names[page] || 'Overview';
   $$('.nav-btn').forEach(function (btn) { btn.classList.toggle('active', btn.dataset.page === page); });
   $('#sidebar').classList.remove('open');
@@ -130,6 +142,7 @@ async function navigate(page) {
     if (page === 'overview') await showOverview();
     else if (page === 'outreach') showOutreach();
     else if (page === 'campaigns') await showCampaigns();
+    else if (page === 'team') await showTeamManagement();
     else if (page === 'settings') await showSettings();
   } catch (error) {
     $('#pageContent').innerHTML = '<div class="panel"><b>Could not load this page</b><p class="muted">' + escapeHtml(error.message) + '</p><button class="btn btn-light" data-page="' + page + '">Try again</button></div>';
@@ -138,13 +151,44 @@ async function navigate(page) {
 function pill(status) {
   return '<span class="status ' + escapeHtml(String(status).toLowerCase()) + '">' + escapeHtml(status) + '</span>';
 }
+async function showPasswordChange() {
+  $('#pageTitle').textContent = 'Set a new password';
+  $('.nav-btn').forEach(function (button) { button.disabled = true; });
+  $('#pageContent').innerHTML =
+    '<div class="welcome"><div><div class="kicker">FIRST SIGN-IN SECURITY</div><h2>Choose your own password</h2><p>Your temporary staff password must be replaced before you can use the workspace.</p></div></div>' +
+    '<div class="panel" style="max-width:560px"><form id="firstPasswordForm"><div class="field"><label>New password<input name="newPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="At least 12 characters"></label></div><div class="field"><label>Confirm new password<input name="confirmPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="Enter it again"></label></div><div class="mail-note">Use a unique password and do not share it with anyone. The temporary password stops working after this change.</div><div class="form-actions"><button class="btn btn-primary" type="submit">Save new password</button></div></form></div>';
+  $('#firstPasswordForm').addEventListener('submit', async function (event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const newPassword = String(values.get('newPassword') || '');
+    const confirmPassword = String(values.get('confirmPassword') || '');
+    if (newPassword.length < 12) { toast('Use a password with at least 12 characters.'); return; }
+    if (newPassword !== confirmPassword) { toast('The passwords do not match.'); return; }
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      await api('/change-password', { method: 'POST', body: JSON.stringify({ newPassword: newPassword, confirmPassword: confirmPassword }) });
+      currentUser.mustChangePassword = false;
+      toast('Password updated. Welcome to AIRVOX.');
+      $('.nav-btn').forEach(function (item) { item.disabled = false; });
+      await navigate('overview');
+    } catch (error) {
+      toast(error.message);
+      button.disabled = false;
+    }
+  });
+}
 async function showOverview() {
   const data = await api('/overview');
   const stats = data.stats || {};
   const campaigns = await api('/campaigns');
   const recentCampaigns = campaigns.campaigns || [];
+  const adminQuickActions = currentUser.role === 'admin'
+    ? '<div class="quick-row"><span class="quick-icon">⚙</span><div><b>Configure mail sender</b><small>Connect Gmail or Zoho Mail</small></div><button data-page="settings">OPEN →</button></div><div class="quick-row"><span class="quick-icon">♙</span><div><b>Manage staff accounts</b><small>Create, disable or reset employee access</small></div><button data-page="team">OPEN →</button></div>'
+    : '';
   $('#pageContent').innerHTML =
-    '<div class="welcome"><div><div class="kicker">BUSINESS AT A GLANCE</div><h2>Good to see you, ' + escapeHtml((currentUser.email || 'admin').split('@')[0]) + '.</h2><p>Here is what is happening across your AIRVOX workspace.</p></div><button class="btn btn-primary" data-page="outreach">＋ Create campaign</button></div>' +
+    '<div class="welcome"><div><div class="kicker">BUSINESS AT A GLANCE</div><h2>Good to see you, ' + escapeHtml(currentUser.displayName || currentUser.username || (currentUser.email || 'admin').split('@')[0]) + '.</h2><p>Here is what is happening across your AIRVOX workspace.</p></div><button class="btn btn-primary" data-page="outreach">＋ Create campaign</button></div>' +
     '<div class="stats">' +
       '<div class="stat"><div class="stat-top">CAMPAIGNS <span class="stat-icon">▤</span></div><strong>' + Number(stats.campaigns || 0) + '</strong><small>Stored in Cloudflare D1</small></div>' +
       '<div class="stat"><div class="stat-top">RECIPIENTS <span class="stat-icon">♧</span></div><strong>' + Number(stats.recipients || 0) + '</strong><small>Across all campaigns</small></div>' +
@@ -153,7 +197,7 @@ async function showOverview() {
     '<div class="columns"><div class="panel"><div class="panel-head"><h3>Recent campaigns</h3><button class="btn btn-light btn-small" data-page="campaigns">View all</button></div>' +
       (recentCampaigns.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>CAMPAIGN</th><th>RECIPIENTS</th><th>STATUS</th></tr></thead><tbody>' + recentCampaigns.slice(0,6).map(function (c) { return '<tr><td><b>' + escapeHtml(c.name) + '</b><br><span class="muted">' + escapeHtml(c.subject) + '</span></td><td>' + Number(c.total_recipients || 0) + '</td><td>' + pill(c.status) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="empty">No campaigns yet. Create a campaign for contacts who have permission to receive your email.</div>') +
     '</div><div class="panel"><div class="panel-head"><h3>Quick actions</h3><span class="muted">WORKSPACE</span></div>' +
-      '<div class="quick-row"><span class="quick-icon">✉</span><div><b>Configure mail sender</b><small>Connect Gmail or Zoho Mail</small></div><button data-page="settings">OPEN →</button></div>' +
+      adminQuickActions +
       '<div class="quick-row"><span class="quick-icon">▤</span><div><b>Campaign history</b><small>Delivery and recipient records</small></div><button data-page="campaigns">OPEN →</button></div>' +
     '</div></div>';
 }
@@ -261,6 +305,47 @@ async function showCampaignDetail(campaignId) {
     '</tbody></table></div>' : '<div class="empty">No recipients are recorded for this campaign.</div>') +
     '<div class="mail-note">“Open detected” means the email image was loaded. It is not proof that the recipient read the message. Mail privacy proxies can create automatic or missed detections.</div></div>';
 }
+async function showTeamManagement() {
+  const data = await api('/team');
+  const members = data.members || [];
+  const credential = latestCredential;
+  latestCredential = null;
+  const credentialPanel = credential
+    ? '<div class="panel credential-panel"><div class="panel-head"><h3>Temporary sign-in details</h3><span class="status queued">SHOW ONCE</span></div><p class="muted credential-note">Copy these credentials and share them privately with the employee. The temporary password will not be shown again after leaving this page.</p><div class="form-grid"><div class="field"><label>Staff username<input readonly value="' + escapeHtml(credential.username) + '"></label></div><div class="field"><label>Temporary password<input id="temporaryPasswordValue" readonly value="' + escapeHtml(credential.temporaryPassword) + '"></label></div></div><div class="form-actions"><button class="btn btn-primary" data-action="copy-temp-password" data-value="' + escapeHtml(credential.temporaryPassword) + '">Copy temporary password</button></div></div>'
+    : '';
+  $('#pageContent').innerHTML =
+    '<div class="welcome"><div><div class="kicker">ACCESS CONTROL</div><h2>Manage your team</h2><p>Create individual staff logins and control access to the AIRVOX workspace.</p></div><span class="status completed">' + members.filter(function (m) { return Number(m.is_active) === 1; }).length + ' ACTIVE</span></div>' +
+    credentialPanel +
+    '<div class="panel"><div class="panel-head"><h3>Create a staff account</h3><span class="muted">STAFF ROLE ONLY</span></div><form id="staffCreateForm"><div class="form-grid"><div class="field"><label>Employee name<input name="displayName" required maxlength="80" placeholder="e.g. Rahul Sharma"></label></div><div class="field"><label>Staff username<input name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autocomplete="off" placeholder="e.g. rahul"></label></div></div><div class="mail-note">A secure temporary password will be generated automatically. The employee must create a new password the first time they sign in. Usernames are not email inboxes.</div><div class="form-actions"><button class="btn btn-primary" type="submit">＋ Create staff account</button></div></form></div>' +
+    '<div class="panel"><div class="panel-head"><h3>Staff accounts</h3><span class="muted">' + members.length + ' TOTAL</span></div>' +
+    (members.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>EMPLOYEE</th><th>USERNAME</th><th>STATUS</th><th>CREATED</th><th>ACTIONS</th></tr></thead><tbody>' +
+      members.map(function (m) {
+        const active = Number(m.is_active) === 1;
+        return '<tr><td><b>' + escapeHtml(m.display_name || 'Staff member') + '</b></td><td>' + escapeHtml(m.username || '') + '</td><td>' + (active ? '<span class="status completed">ACTIVE</span>' : '<span class="status failed">DISABLED</span>') + '</td><td>' + escapeHtml(m.created_at ? new Date(m.created_at).toLocaleDateString() : '—') + '</td><td><div class="team-actions"><button class="btn btn-light btn-small" data-action="team-reset" data-id="' + escapeHtml(m.id) + '">Reset password</button><button class="btn btn-light btn-small" data-action="team-toggle" data-id="' + escapeHtml(m.id) + '" data-status="' + (active ? 'active' : 'inactive') + '">' + (active ? 'Disable' : 'Activate') + '</button></div></td></tr>';
+      }).join('') +
+    '</tbody></table></div>' : '<div class="empty">No staff accounts yet. Create the first employee login above.</div>') + '</div>';
+  $('#staffCreateForm').addEventListener('submit', createStaffAccount);
+}
+async function createStaffAccount(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const values = new FormData(form);
+  const payload = { displayName: String(values.get('displayName') || '').trim(), username: String(values.get('username') || '').trim().toLowerCase() };
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  button.textContent = 'Creating account...';
+  try {
+    const result = await api('/team', { method: 'POST', body: JSON.stringify(payload) });
+    latestCredential = { username: result.member.username, temporaryPassword: result.temporaryPassword };
+    await showTeamManagement();
+    toast('Staff login created. Copy the temporary password above.');
+  } catch (error) {
+    toast(error.message);
+    button.disabled = false;
+    button.textContent = '＋ Create staff account';
+  }
+}
+
 async function showSettings() {
   const data = await api('/settings');
   const s = data.settings || {};
@@ -365,11 +450,41 @@ async function testMail() {
   }
 }
 
-async function handleAction(action, id, status) {
+async function handleAction(action, id, status, value) {
   if (action === 'campaign-detail') {
     try { await showCampaignDetail(id); }
     catch (error) { toast(error.message); }
     return;
+  }
+  if (action === 'copy-temp-password') {
+    try {
+      await navigator.clipboard.writeText(value || '');
+      toast('Temporary password copied.');
+    } catch (_) {
+      const input = $('#temporaryPasswordValue');
+      if (input) { input.focus(); input.select(); }
+      toast('Select the temporary password and copy it manually.');
+    }
+    return;
+  }
+  if (action === 'team-reset') {
+    if (!window.confirm('Reset this employee password? Their existing sessions will be signed out.')) return;
+    try {
+      const result = await api('/team/' + encodeURIComponent(id) + '/reset-password', { method: 'POST', body: '{}' });
+      latestCredential = { username: result.member.username, temporaryPassword: result.temporaryPassword };
+      await showTeamManagement();
+      toast('Temporary password reset. Share it privately with the employee.');
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === 'team-toggle') {
+    const active = status === 'active';
+    if (active && !window.confirm('Disable this account? The employee will be signed out immediately.')) return;
+    try {
+      await api('/team/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ active: !active }) });
+      await showTeamManagement();
+      toast(active ? 'Staff account disabled.' : 'Staff account activated.');
+    } catch (error) { toast(error.message); }
   }
 }
 async function logout() {

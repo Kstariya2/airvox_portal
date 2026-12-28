@@ -370,3 +370,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   html{scroll-behavior:auto}
   *,*:before,*:after{transition:none!important;animation:none!important}
 }
+
+/* Team account management */
+.team-actions{display:flex;gap:6px;flex-wrap:wrap}.team-actions .btn{white-space:nowrap}.credential-panel{border-color:#37634f}.credential-note{margin:0 0 12px;line-height:1.7;letter-spacing:0}
+@media(max-width:700px){.team-actions{min-width:180px}.team-actions .btn{padding:7px 8px}}
