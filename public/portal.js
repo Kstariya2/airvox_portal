@@ -1,0 +1,336 @@
+const $ = function (selector, root) { return (root || document).querySelector(selector); };
+const $$ = function (selector, root) { return Array.from((root || document).querySelectorAll(selector)); };
+let currentPage = 'overview';
+let currentUser = null;
+let initialStatus = null;
+let pageCache = {};
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
+  });
+}
+function toast(message) {
+  const el = $('#toast');
+  el.textContent = message;
+  el.classList.add('show');
+  window.clearTimeout(window.__airvoxToast);
+  window.__airvoxToast = window.setTimeout(function () { el.classList.remove('show'); }, 3200);
+}
+async function api(path, options) {
+  const opts = Object.assign({ credentials: 'same-origin' }, options || {});
+  opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+  const response = await fetch('/api' + path, opts);
+  let data = {};
+  try { data = await response.json(); } catch (_) { data = {}; }
+  if (!response.ok) throw new Error(data.error || ('Request failed (' + response.status + ')'));
+  return data;
+}
+function setAuthMessage(message) {
+  const node = $('#authMessage');
+  if (node) { node.textContent = message; node.classList.remove('hidden'); }
+}
+function renderAuth() {
+  const setup = !initialStatus || !initialStatus.initialized;
+  $('#appRoot').classList.add('hidden');
+  $('#authRoot').classList.remove('hidden');
+  $('#authRoot').innerHTML =
+    '<div class="auth-card">' +
+      '<div class="auth-brand"><span class="brand-mark">A</span><span><b>AIRVOX</b><small>BUSINESS PORTAL</small></span></div>' +
+      '<div class="auth-kicker">' + (setup ? 'FIRST-TIME CONFIGURATION' : 'SECURE WORKSPACE') + '</div>' +
+      '<h1>' + (setup ? 'Create your admin account' : 'Welcome back') + '</h1>' +
+      '<p>' + (setup ? 'Create the private administrator account for your AIRVOX workspace. The one-time setup token is separate from your login password.' : 'Sign in to review enquiries, manage outreach and configure your mail sender.') + '</p>' +
+      '<form class="auth-form" id="authForm">' +
+        (setup ? '<label>One-time setup token<input name="setupToken" required autocomplete="off" placeholder="Paste the setup token"></label>' : '') +
+        '<label>Admin email<input name="email" type="email" required autocomplete="username" maxlength="254" placeholder="you@company.com"></label>' +
+        '<label>' + (setup ? 'Create portal password' : 'Portal password') + '<input name="password" type="password" required minlength="' + (setup ? '12' : '1') + '" maxlength="128" autocomplete="' + (setup ? 'new-password' : 'current-password') + '" placeholder="' + (setup ? 'Use at least 12 characters' : 'Enter your password') + '"></label>' +
+        '<button class="auth-submit" type="submit">' + (setup ? 'Create secure workspace' : 'Sign in to AIRVOX') + ' ↗</button>' +
+      '</form>' +
+      '<div id="authMessage" class="auth-error hidden"></div>' +
+      '<div class="auth-help">' + (setup ? 'Keep the setup token private. It can only be used once. Do not use your Google email password as your portal password.' : 'Your session uses a secure, HTTP-only browser cookie. Sign out when you finish using a shared device.') + '</div>' +
+      '<p style="margin:18px 0 0"><a href="/" style="font-size:10px;color:#2a7e9e">← Back to AIRVOX website</a></p>' +
+    '</div>';
+  $('#authForm').addEventListener('submit', async function (event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const button = event.currentTarget.querySelector('button');
+    button.disabled = true;
+    button.textContent = setup ? 'Creating account...' : 'Signing in...';
+    try {
+      if (setup) {
+        await api('/setup', { method: 'POST', body: JSON.stringify({ setupToken: form.get('setupToken'), email: form.get('email'), password: form.get('password') }) });
+      } else {
+        await api('/login', { method: 'POST', body: JSON.stringify({ email: form.get('email'), password: form.get('password') }) });
+      }
+      await boot();
+    } catch (error) {
+      setAuthMessage(error.message);
+      button.disabled = false;
+      button.textContent = setup ? 'Create secure workspace ↗' : 'Sign in to AIRVOX ↗';
+    }
+  });
+}
+function shell() {
+  $('#authRoot').classList.add('hidden');
+  $('#appRoot').classList.remove('hidden');
+  $('#appRoot').innerHTML =
+    '<aside class="sidebar" id="sidebar">' +
+      '<a class="portal-brand" href="/"><span class="brand-mark">A</span><span><b>AIRVOX</b><small>OPERATIONS PORTAL</small></span></a>' +
+      '<div class="side-label">WORKSPACE</div>' +
+      '<button class="nav-btn active" data-page="overview"><span>▦</span> Overview</button>' +
+      '<button class="nav-btn" data-page="quotes"><span>⌑</span> Quote enquiries</button>' +
+      '<button class="nav-btn" data-page="outreach"><span>✉</span> Email outreach</button>' +
+      '<button class="nav-btn" data-page="campaigns"><span>▤</span> Campaign history</button>' +
+      '<div class="side-label" style="margin-top:24px">CONFIGURATION</div>' +
+      '<button class="nav-btn" data-page="settings"><span>⚙</span> Email settings</button>' +
+      '<div class="sidebar-bottom"><div class="user-badge">A</div><div class="user-info"><b>' + escapeHtml(currentUser.email) + '</b><small>Administrator</small></div><button class="logout" id="logoutBtn" title="Sign out">↗</button></div>' +
+    '</aside>' +
+    '<main class="main">' +
+      '<header class="topbar"><div class="topbar-left"><button class="mobile-nav" id="mobileNav" aria-label="Open navigation">☰</button><div><div class="kicker">AIRVOX LOGISTICS / OPERATIONS</div><h1 id="pageTitle">Overview</h1></div></div><div class="topbar-right"><span class="online">PRIVATE WORKSPACE</span><a class="btn btn-light btn-small" href="/">View website ↗</a></div></header>' +
+      '<section class="content" id="pageContent"></section>' +
+      '<footer class="app-footer">© ' + new Date().getFullYear() + ' AIRVOX LOGISTICS · SECURE BUSINESS WORKSPACE</footer>' +
+    '</main>';
+  $('#appRoot').addEventListener('click', function (event) {
+    const nav = event.target.closest('[data-page]');
+    if (nav) { navigate(nav.dataset.page); return; }
+    const action = event.target.closest('[data-action]');
+    if (action) handleAction(action.dataset.action, action.dataset.id || '', action.dataset.status || '');
+  });
+  $('#mobileNav').addEventListener('click', function () { $('#sidebar').classList.toggle('open'); });
+  $('#logoutBtn').addEventListener('click', logout);
+}
+async function boot() {
+  try {
+    initialStatus = await api('/status');
+    if (!initialStatus.authenticated) { renderAuth(); return; }
+    currentUser = initialStatus.user;
+    shell();
+    await navigate(currentPage);
+  } catch (error) {
+    $('#authRoot').innerHTML = '<div class="auth-card"><h1>Portal unavailable</h1><p>' + escapeHtml(error.message) + '</p><a href="/" style="color:#267ca1">Back to website</a></div>';
+    $('#authRoot').classList.remove('hidden');
+  }
+}
+async function navigate(page) {
+  currentPage = page;
+  const names = { overview: 'Overview', quotes: 'Quote enquiries', outreach: 'Email outreach', campaigns: 'Campaign history', settings: 'Email settings' };
+  $('#pageTitle').textContent = names[page] || 'Overview';
+  $$('.nav-btn').forEach(function (btn) { btn.classList.toggle('active', btn.dataset.page === page); });
+  $('#sidebar').classList.remove('open');
+  $('#pageContent').innerHTML = '<div class="panel empty">Loading workspace data...</div>';
+  try {
+    if (page === 'overview') await showOverview();
+    else if (page === 'quotes') await showQuotes();
+    else if (page === 'outreach') showOutreach();
+    else if (page === 'campaigns') await showCampaigns();
+    else if (page === 'settings') await showSettings();
+  } catch (error) {
+    $('#pageContent').innerHTML = '<div class="panel"><b>Could not load this page</b><p class="muted">' + escapeHtml(error.message) + '</p><button class="btn btn-light" data-page="' + page + '">Try again</button></div>';
+  }
+}
+function pill(status) {
+  return '<span class="status ' + escapeHtml(String(status).toLowerCase()) + '">' + escapeHtml(status) + '</span>';
+}
+async function showOverview() {
+  const data = await api('/overview');
+  const stats = data.stats || {};
+  const quotes = await api('/quotes');
+  const newQuotes = (quotes.quotes || []).filter(function (q) { return q.status === 'new'; }).length;
+  const campaigns = await api('/campaigns');
+  const recentCampaigns = campaigns.campaigns || [];
+  $('#pageContent').innerHTML =
+    '<div class="welcome"><div><div class="kicker">BUSINESS AT A GLANCE</div><h2>Good to see you, ' + escapeHtml((currentUser.email || 'admin').split('@')[0]) + '.</h2><p>Here is what is happening across your AIRVOX workspace.</p></div><button class="btn btn-primary" data-page="outreach">＋ Create campaign</button></div>' +
+    '<div class="stats">' +
+      '<div class="stat"><div class="stat-top">CAMPAIGNS <span class="stat-icon">▤</span></div><strong>' + Number(stats.campaigns || 0) + '</strong><small>Stored in Cloudflare D1</small></div>' +
+      '<div class="stat"><div class="stat-top">RECIPIENTS <span class="stat-icon">♧</span></div><strong>' + Number(stats.recipients || 0) + '</strong><small>Across all campaigns</small></div>' +
+      '<div class="stat"><div class="stat-top">SENT <span class="stat-icon">↗</span></div><strong>' + Number(stats.sent || 0) + '</strong><small>Reported by the mail queue</small></div>' +
+      '<div class="stat"><div class="stat-top">NEW ENQUIRIES <span class="stat-icon">⌑</span></div><strong>' + newQuotes + '</strong><small>Waiting for review</small></div>' +
+    '</div>' +
+    '<div class="columns"><div class="panel"><div class="panel-head"><h3>Recent campaigns</h3><button class="btn btn-light btn-small" data-page="campaigns">View all</button></div>' +
+      (recentCampaigns.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>CAMPAIGN</th><th>RECIPIENTS</th><th>STATUS</th></tr></thead><tbody>' + recentCampaigns.slice(0,6).map(function (c) { return '<tr><td><b>' + escapeHtml(c.name) + '</b><br><span class="muted">' + escapeHtml(c.subject) + '</span></td><td>' + Number(c.total_recipients || 0) + '</td><td>' + pill(c.status) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="empty">No campaigns yet. Create a campaign for contacts who have permission to receive your email.</div>') +
+    '</div><div class="panel"><div class="panel-head"><h3>Quick actions</h3><span class="muted">WORKSPACE</span></div>' +
+      '<div class="quick-row"><span class="quick-icon">⌑</span><div><b>Review quote enquiries</b><small>Incoming shipment requests</small></div><button data-page="quotes">OPEN →</button></div>' +
+      '<div class="quick-row"><span class="quick-icon">✉</span><div><b>Configure mail sender</b><small>Connect your Gmail mailbox</small></div><button data-page="settings">OPEN →</button></div>' +
+      '<div class="quick-row"><span class="quick-icon">▤</span><div><b>Campaign history</b><small>Delivery and recipient records</small></div><button data-page="campaigns">OPEN →</button></div>' +
+    '</div></div>';
+}
+async function showQuotes() {
+  const data = await api('/quotes');
+  const quotes = data.quotes || [];
+  $('#pageContent').innerHTML =
+    '<div class="welcome"><div><div class="kicker">CUSTOMER ENQUIRIES</div><h2>Quote enquiries</h2><p>Requests submitted from the public AIRVOX website.</p></div><span class="status new">' + quotes.filter(function (q) { return q.status === 'new'; }).length + ' NEW</span></div>' +
+    '<div class="panel"><div class="panel-head"><h3>Incoming shipment requests</h3><span class="muted">' + quotes.length + ' RECORDS</span></div>' +
+    (quotes.length ? quotes.map(function (q) {
+      const details = [q.service, q.origin && q.destination ? q.origin + ' → ' + q.destination : (q.origin || q.destination), q.phone].filter(Boolean).join(' · ');
+      return '<article class="quote-card"><div class="quote-card-head"><div><h4>' + escapeHtml(q.name) + ' <span class="muted">/ ' + escapeHtml(q.company || 'No company listed') + '</span></h4><p>' + escapeHtml(details) + '</p></div>' + pill(q.status) + '</div>' +
+        '<div class="quote-meta"><a href="mailto:' + encodeURIComponent(q.email) + '">' + escapeHtml(q.email) + '</a><span>' + escapeHtml(new Date(q.created_at).toLocaleString()) + '</span></div>' +
+        (q.details ? '<p>' + escapeHtml(q.details) + '</p>' : '') +
+        '<div class="quote-actions">' + (q.status !== 'contacted' ? '<button data-action="quote-status" data-id="' + escapeHtml(q.id) + '" data-status="contacted">Mark contacted</button>' : '') + (q.status !== 'closed' ? '<button data-action="quote-status" data-id="' + escapeHtml(q.id) + '" data-status="closed">Close enquiry</button>' : '') + '</div></article>';
+    }).join('') : '<div class="empty">No quote enquiries have arrived yet.</div>') + '</div>';
+}
+function showOutreach() {
+  $('#pageContent').innerHTML =
+    '<div class="welcome"><div><div class="kicker">EMAIL WORKSPACE</div><h2>Create a one-to-one outreach campaign</h2><p>Each recipient receives an individual email. Maximum 100 unique addresses per campaign.</p></div></div>' +
+    '<div class="columns"><div class="panel"><form id="campaignForm">' +
+      '<div class="form-grid">' +
+        '<div class="field"><label>Campaign name<input name="name" required maxlength="100" placeholder="e.g. Export freight introduction"></label></div>' +
+        '<div class="field"><label>Email subject<input name="subject" required maxlength="180" placeholder="A logistics enquiry from AIRVOX"></label></div>' +
+        '<div class="field full"><label>Recipient email addresses<input name="recipients" required placeholder="contact@company.com, name@business.com"></label><small class="muted" id="recipientCount">0 unique addresses · max 100</small></div>' +
+        '<div class="field full"><label>Message<textarea name="message" required maxlength="12000" placeholder="Write a relevant, truthful business introduction..."></textarea></label></div>' +
+        '<div class="field"><label>Call-to-action label (optional)<input name="ctaLabel" maxlength="80" placeholder="View our services"></label></div>' +
+        '<div class="field"><label>Call-to-action URL (HTTPS)<input name="ctaUrl" placeholder="https://airvoxlogistics.co.in"></label></div>' +
+        '<div class="field full"><label>Document / catalogue link (optional)<input name="attachmentUrl" placeholder="https://..."></label></div>' +
+      '</div>' +
+      '<label class="consent"><input type="checkbox" name="consentConfirmed" required><span>I confirm that every recipient has agreed to receive this communication or that a valid existing business relationship permits it. I will not use scraped, purchased or unsolicited bulk email lists.</span></label>' +
+      '<div class="form-actions"><button class="btn btn-primary" type="submit">Queue individual emails ↗</button><button class="btn btn-light" type="reset">Clear form</button></div>' +
+      '<div class="mail-note">This sends a separate message to each recipient through the configured mailbox. Unsubscribe links and the suppression list are applied. Delivery remains subject to Gmail and recipient-server limits.</div>' +
+    '</form></div><div class="panel"><div class="panel-head"><h3>Recipient preview</h3><span class="muted">INDIVIDUAL DELIVERY</span></div><div class="preview-box" id="messagePreview">Your message preview will appear here. Each recipient is placed in their own To field, not exposed to the others.</div><div class="mail-note">Only contact people who expect this message. A campaign should be relevant, clearly identify AIRVOX and make opting out easy.</div></div></div>';
+  const form = $('#campaignForm');
+  const recipientInput = form.elements.recipients;
+  recipientInput.addEventListener('input', updateRecipients);
+  form.elements.message.addEventListener('input', updatePreview);
+  form.elements.subject.addEventListener('input', updatePreview);
+  form.addEventListener('submit', submitCampaign);
+  form.addEventListener('reset', function () { window.setTimeout(function () { updateRecipients(); updatePreview(); }, 0); });
+  updateRecipients();
+}
+function splitRecipients(value) {
+  return Array.from(new Set(String(value || '').split(/[\s,;]+/).map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean)));
+}
+function updateRecipients() {
+  const form = $('#campaignForm');
+  if (!form) return;
+  const list = splitRecipients(form.elements.recipients.value);
+  $('#recipientCount').textContent = list.length + ' unique addresses · max 100';
+}
+function updatePreview() {
+  const form = $('#campaignForm');
+  if (!form) return;
+  const subject = form.elements.subject.value.trim();
+  const message = form.elements.message.value.trim();
+  $('#messagePreview').textContent = (subject ? 'Subject: ' + subject + '\n\n' : '') + (message || 'Your message preview will appear here.') + '\n\nRegards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in';
+}
+async function submitCampaign(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const emails = splitRecipients(form.elements.recipients.value);
+  if (!emails.length || emails.length > 100) { toast('Enter between 1 and 100 unique recipient addresses.'); return; }
+  const payload = {
+    name: form.elements.name.value.trim(),
+    subject: form.elements.subject.value.trim(),
+    message: form.elements.message.value.trim(),
+    recipients: emails,
+    ctaLabel: form.elements.ctaLabel.value.trim(),
+    ctaUrl: form.elements.ctaUrl.value.trim(),
+    attachmentUrl: form.elements.attachmentUrl.value.trim(),
+    consentConfirmed: form.elements.consentConfirmed.checked
+  };
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  button.textContent = 'Queuing campaign...';
+  try {
+    const result = await api('/campaigns', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Campaign queued for ' + result.total + ' individual emails.');
+    form.reset();
+    await navigate('campaigns');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Queue individual emails ↗';
+  }
+}
+async function showCampaigns() {
+  const data = await api('/campaigns');
+  const campaigns = data.campaigns || [];
+  $('#pageContent').innerHTML =
+    '<div class="welcome"><div><div class="kicker">OUTREACH ACTIVITY</div><h2>Campaign history</h2><p>Server-side campaign and recipient records stored in Cloudflare D1.</p></div><button class="btn btn-primary" data-page="outreach">＋ New campaign</button></div>' +
+    '<div class="panel"><div class="panel-head"><h3>All campaigns</h3><span class="muted">' + campaigns.length + ' RECORDS</span></div>' +
+    (campaigns.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>CAMPAIGN</th><th>RECIPIENTS</th><th>SENT</th><th>FAILED</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody>' +
+      campaigns.map(function (c) { return '<tr><td><b>' + escapeHtml(c.name) + '</b><br><span class="muted">' + escapeHtml(c.subject) + '</span></td><td>' + Number(c.total_recipients || 0) + '</td><td>' + Number(c.sent_count || 0) + '</td><td>' + Number(c.failed_count || 0) + '</td><td>' + pill(c.status) + '</td><td>' + escapeHtml(new Date(c.created_at).toLocaleDateString()) + '</td></tr>'; }).join('') +
+    '</tbody></table></div>' : '<div class="empty">No campaigns yet. Start by writing a relevant message for approved recipients.</div>') + '</div>';
+}
+async function showSettings() {
+  const data = await api('/settings');
+  const s = data.settings || {};
+  $('#pageContent').innerHTML =
+    '<div class="welcome"><div><div class="kicker">MAIL CONFIGURATION</div><h2>Email settings</h2><p>Configure the mailbox used for individual AIRVOX outreach messages.</p></div>' + (s.configured ? '<span class="status completed">SENDER SAVED</span>' : '<span class="status new">NOT CONFIGURED</span>') + '</div>' +
+    '<div class="columns"><div class="panel"><div class="panel-head"><h3>Google / Gmail sender</h3><span class="muted">SMTP · TLS</span></div>' +
+      '<form id="settingsForm"><div class="form-grid">' +
+        '<div class="field full"><label>Sender display name<input name="senderName" required maxlength="100" value="' + escapeHtml(s.sender_name || 'AIRVOX Logistics') + '"></label></div>' +
+        '<div class="field full"><label>Google email address<input name="senderAddress" type="email" required maxlength="254" autocomplete="email" value="' + escapeHtml(s.sender_address || '') + '" placeholder="yourbusiness@gmail.com"></label></div>' +
+        '<div class="field full"><label>Google App Password<input name="appPassword" type="password" maxlength="256" autocomplete="new-password" placeholder="' + (s.configured ? 'Leave blank to keep the saved app password' : 'Paste your Google App Password') + '"></label></div>' +
+      '</div>' +
+      '<div class="mail-note"><b>Important:</b> Do not enter your normal Google account password here. Use a Google App Password specifically for mail access. It is encrypted by the Worker before it is stored, and the saved value is never sent back to this page. The app password field can be left blank when updating the sender name.</div>' +
+      '<div class="form-actions"><button class="btn btn-primary" type="submit">Save sender settings</button><button class="btn btn-light" type="button" id="testMail">Test connection</button></div>' +
+      '</form></div>' +
+    '<div class="panel"><div class="panel-head"><h3>Connection overview</h3><span class="muted">STATUS</span></div>' +
+      '<div class="settings-line"><span>Provider</span><b>Google / Gmail</b></div>' +
+      '<div class="settings-line"><span>SMTP host</span><b>smtp.gmail.com</b></div>' +
+      '<div class="settings-line"><span>Connection port</span><b>465 · SSL/TLS</b></div>' +
+      '<div class="settings-line"><span>Sender mailbox</span><b>' + escapeHtml(s.sender_address || 'Not configured') + '</b></div>' +
+      '<div class="settings-line"><span>Credential storage</span><b>Encrypted in D1</b></div>' +
+      '<div class="settings-line"><span>Last update</span><b>' + escapeHtml(s.updated_at ? new Date(s.updated_at).toLocaleString() : 'Not configured') + '</b></div>' +
+      '<div class="inline-note">The connection test only checks SMTP authentication. It does not send an email. Actual sends occur only after you queue a campaign.</div>' +
+    '</div></div>';
+  $('#settingsForm').addEventListener('submit', saveSettings);
+  $('#testMail').addEventListener('click', testMail);
+}
+async function saveSettings(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const values = new FormData(form);
+  const payload = {
+    provider: 'gmail',
+    senderName: values.get('senderName'),
+    senderAddress: values.get('senderAddress'),
+    smtpHost: 'smtp.gmail.com',
+    smtpPort: 465,
+    appPassword: values.get('appPassword')
+  };
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  button.textContent = 'Saving securely...';
+  try {
+    await api('/settings', { method: 'PUT', body: JSON.stringify(payload) });
+    form.elements.appPassword.value = '';
+    toast('Gmail sender settings saved.');
+    await showSettings();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Save sender settings';
+  }
+}
+async function testMail() {
+  const button = $('#testMail');
+  button.disabled = true;
+  button.textContent = 'Testing...';
+  try {
+    const result = await api('/settings/test', { method: 'POST', body: '{}' });
+    toast(result.message || 'SMTP authentication succeeded.');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Test connection';
+  }
+}
+async function handleAction(action, id, status) {
+  if (action === 'quote-status') {
+    try {
+      await api('/quotes/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ status: status }) });
+      toast('Enquiry status updated.');
+      await navigate('quotes');
+    } catch (error) { toast(error.message); }
+  }
+}
+async function logout() {
+  try { await api('/logout', { method: 'POST', body: '{}' }); }
+  catch (error) { toast(error.message); }
+  currentUser = null;
+  initialStatus = { initialized: true, authenticated: false };
+  renderAuth();
+}
+boot();

@@ -230,6 +230,26 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({ initialized: (userCount?.count || 0) > 0, authenticated: !!user, user: user ? { id: user.id, email: user.email } : undefined });
   }
 
+  if (path === '/quote' && method === 'POST') {
+    const input = await body<{ name: string; email: string; phone?: string; company?: string; service?: string; origin?: string; destination?: string; details?: string; website?: string }>(request);
+    if (String(input.website || '').trim()) return json({ success: true }, 201);
+    const name = String(input.name || '').trim().slice(0, 100);
+    const email = String(input.email || '').trim().toLowerCase();
+    const phone = String(input.phone || '').trim().slice(0, 30);
+    const company = String(input.company || '').trim().slice(0, 120);
+    const service = String(input.service || '').trim().slice(0, 80);
+    const origin = String(input.origin || '').trim().slice(0, 120);
+    const destination = String(input.destination || '').trim().slice(0, 120);
+    const details = String(input.details || '').trim().slice(0, 3000);
+    if (name.length < 2 || !validEmail(email)) return fail('Enter your name and a valid email address.');
+    const clientIp = request.headers.get('cf-connecting-ip') || 'unknown';
+    const ipHash = await sha256(clientIp + ':' + (env.SETUP_TOKEN || 'airvox-quote-rate-limit'));
+    const cutoff = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const recent = await env.DB.prepare('SELECT COUNT(*) AS count FROM quote_requests WHERE ip_hash=? AND created_at>?').bind(ipHash, cutoff).first<{ count: number }>();
+    if ((recent?.count || 0) >= 5) return fail('Too many enquiries from this connection. Please contact AIRVOX by email or phone.', 429);
+    await env.DB.prepare('INSERT INTO quote_requests(id,name,email,phone,company,service,origin,destination,details,status,ip_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(id(), name, email, phone || null, company || null, service || null, origin || null, destination || null, details || null, 'new', ipHash, now()).run();
+    return json({ success: true }, 201);
+  }
   if (path === '/setup' && method === 'POST') {
     const input = await body<{ email: string; password: string; setupToken: string }>(request);
     if (!env.SETUP_TOKEN || !safeEqual(input.setupToken || '', env.SETUP_TOKEN)) return fail('Invalid one-time setup token.', 403);
@@ -288,6 +308,20 @@ async function api(request: Request, env: Env): Promise<Response> {
   const user = await requireUser(request, env);
   if (!user) return fail('Please log in to continue.', 401);
 
+  if (path === '/quotes' && method === 'GET') {
+    const quotes = await env.DB.prepare('SELECT id,name,email,phone,company,service,origin,destination,details,status,created_at FROM quote_requests ORDER BY created_at DESC LIMIT 100').all();
+    return json({ quotes: quotes.results });
+  }
+
+  if (path.startsWith('/quotes/') && method === 'PATCH') {
+    const quoteId = decodeURIComponent(path.slice('/quotes/'.length));
+    const input = await body<{ status: string }>(request);
+    const status = ['new', 'contacted', 'closed'].includes(input.status) ? input.status : '';
+    if (!quoteId || !status) return fail('Choose a valid enquiry status.');
+    const result = await env.DB.prepare('UPDATE quote_requests SET status=? WHERE id=?').bind(status, quoteId).run();
+    if ((result.meta?.changes || 0) === 0) return fail('Quote enquiry not found.', 404);
+    return json({ success: true });
+  }
   if (path === '/overview' && method === 'GET') {
     const stats = await env.DB.prepare(`SELECT COUNT(*) AS campaigns, COALESCE(SUM(total_recipients),0) AS recipients, COALESCE(SUM(sent_count),0) AS sent, COALESCE(SUM(failed_count),0) AS failed FROM campaigns`).first<any>();
     const recent = await env.DB.prepare('SELECT id,name,subject,status,total_recipients,sent_count,failed_count,created_at FROM campaigns ORDER BY created_at DESC LIMIT 6').all();
@@ -448,7 +482,7 @@ export default {
     headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
     headers.set('X-Frame-Options', 'DENY');
     headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://images.unsplash.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   },
   async queue(batch: MessageBatch<{ campaignId: string }>, env: Env) { await consumeQueue(batch, env); },
