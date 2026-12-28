@@ -151,7 +151,7 @@ async function loadBrandProfile(env:Env) {
  const row=await env.DB.prepare("SELECT id,size_bytes FROM brand_assets WHERE asset_type='company_profile_pdf' ORDER BY created_at DESC LIMIT 1").first<any>();
  if(!row)return null;
  const chunks=await env.DB.prepare('SELECT data FROM brand_asset_chunks WHERE asset_id=? ORDER BY chunk_index ASC').bind(row.id).all<any>();
- return {filename:'AIRVOX-Company-Profile.pdf',content_type:'application/pdf',size_bytes:Number(row.size_bytes),data:chunkRowsToBytes(chunks.results||[],Number(row.size_bytes))};
+ return {filename:'Airvox-Logistics-Company-Profile.pdf',content_type:'application/pdf',size_bytes:Number(row.size_bytes),data:chunkRowsToBytes(chunks.results||[],Number(row.size_bytes))};
 }
 let logoCache:Uint8Array|null=null,logoCacheAt=0;
 async function loadAirvoxLogo():Promise<Uint8Array|null>{
@@ -546,7 +546,7 @@ async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,r
  '--'+related,'Content-Type: multipart/alternative; boundary="'+alt+'"','',
  '--'+alt,'Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',base64Lines(toB64(encoder.encode(plain))),
  '--'+alt,'Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',base64Lines(toB64(encoder.encode(html))),'--'+alt+'--'];
- if(logo)lines.push('--'+related,'Content-Type: image/png; name="AIRVOX-Logo.png"','Content-Disposition: inline; filename="AIRVOX-Logo.png"','Content-ID: <airvox-logo>','Content-Transfer-Encoding: base64','',base64Lines(toB64(logo)));
+ if(logo)lines.push('--'+related,'Content-Type: image/png; name="Airvox-Logistics-Logo.png"','Content-Disposition: inline; filename="Airvox-Logistics-Logo.png"','Content-ID: <airvox-logo>','Content-Transfer-Encoding: base64','',base64Lines(toB64(logo)));
  lines.push('--'+related+'--');
  for(const item of attachments){
   const filename=safeAttachmentName(item.filename),ascii=mimeSafeFilename(filename),bytes=item.data as Uint8Array;
@@ -701,7 +701,7 @@ async function api(request: Request, env: Env): Promise<Response> {
       env.DB.prepare("SELECT filename,size_bytes,created_at FROM brand_assets WHERE asset_type='company_profile_pdf' ORDER BY created_at DESC LIMIT 1").first<any>(),
       settingsRow(env)
     ]);
-    return json({profile:profile?{filename:'AIRVOX-Company-Profile.pdf',size_bytes:Number(profile.size_bytes),created_at:profile.created_at}:null,attachmentBudgetBytes:attachmentBudget(mail?.provider||'gmail')});
+    return json({profile:profile?{filename:'Airvox-Logistics-Company-Profile.pdf',size_bytes:Number(profile.size_bytes),created_at:profile.created_at}:null,attachmentBudgetBytes:attachmentBudget(mail?.provider||'gmail')});
   }
   if ((path === '/brand-assets' || path === '/brand-assets/remove') && user.role !== 'admin') return fail('Only administrators can manage the automatic company profile.',403);
   if (path === '/brand-assets' && method === 'PUT') {
@@ -717,7 +717,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     for(let offset=0,index=0;offset<bytes.length;offset+=D1_BLOB_CHUNK_BYTES,index++)statements.push(env.DB.prepare('INSERT INTO brand_asset_chunks(asset_id,chunk_index,data) VALUES(?,?,?)').bind(assetId,index,bytes.slice(offset,offset+D1_BLOB_CHUNK_BYTES)));
     try{for(let offset=0;offset<statements.length;offset+=50)await env.DB.batch(statements.slice(offset,offset+50));await env.DB.prepare("DELETE FROM brand_assets WHERE asset_type='company_profile_pdf' AND id<>?").bind(assetId).run();}
     catch{await env.DB.prepare('DELETE FROM brand_assets WHERE id=?').bind(assetId).run();return fail('The profile PDF could not be stored. The previous profile remains unchanged.',503);}
-    return json({success:true,profile:{filename:'AIRVOX-Company-Profile.pdf',size_bytes:file.size,created_at:createdAt}});
+    return json({success:true,profile:{filename:'Airvox-Logistics-Company-Profile.pdf',size_bytes:file.size,created_at:createdAt}});
   }
   if (path === '/brand-assets' && method === 'DELETE') {
     const active=await env.DB.prepare("SELECT COUNT(*) AS count FROM campaigns WHERE status IN ('queued','sending')").first<any>();
