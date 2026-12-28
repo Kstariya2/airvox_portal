@@ -7,6 +7,7 @@ let pageCache = {};
 let latestCredential = null;
 let automaticProfileSize = 0;
 let attachmentBudgetBytes = 17 * 1024 * 1024;
+let emailTemplatesCache = [];
 
 function escapeHtml(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -87,7 +88,7 @@ function shell() {
   const displayName = currentUser.displayName || currentUser.username || currentUser.email || 'User';
   const roleLabel = isAdmin ? 'Administrator' : 'Staff member';
   const adminNavigation = isAdmin
-    ? '<button class="nav-btn" data-page="team"><span>♙</span> Team management</button><div class="side-label" style="margin-top:24px">CONFIGURATION</div><button class="nav-btn" data-page="settings"><span>⚙</span> Email settings</button>'
+    ? '<button class="nav-btn" data-page="team"><span>♙</span> Team management</button><div class="side-label" style="margin-top:24px">CONFIGURATION</div><button class="nav-btn" data-page="templates"><span>▧</span> Email templates</button><button class="nav-btn" data-page="settings"><span>⚙</span> Email settings</button>'
     : '';
   $('#authRoot').classList.add('hidden');
   $('#appRoot').classList.remove('hidden');
@@ -131,12 +132,12 @@ async function boot() {
 }
 async function navigate(page) {
   if (currentUser && currentUser.mustChangePassword) { await showPasswordChange(); return; }
-  if (currentUser && currentUser.role !== 'admin' && (page === 'settings' || page === 'team')) {
+  if (currentUser && currentUser.role !== 'admin' && (page === 'settings' || page === 'team' || page === 'templates')) {
     toast('This page is available to administrators only.');
     page = 'overview';
   }
   currentPage = page;
-  const names = { overview: 'Overview', outreach: 'Email outreach', campaigns: 'Campaign history', 'airvox-ai': 'Airvox AI', team: 'Team management', settings: 'Email settings' };
+  const names = { overview: 'Overview', outreach: 'Email outreach', campaigns: 'Campaign history', 'airvox-ai': 'Airvox AI', team: 'Team management', templates: 'Email templates', settings: 'Email settings' };
   $('#pageTitle').textContent = names[page] || 'Overview';
   $$('.nav-btn').forEach(function (btn) { btn.classList.toggle('active', btn.dataset.page === page); });
   $('#sidebar').classList.remove('open');
@@ -147,6 +148,7 @@ async function navigate(page) {
     else if (page === 'campaigns') await showCampaigns();
     else if (page === 'airvox-ai') showAirvoxAI();
     else if (page === 'team') await showTeamManagement();
+    else if (page === 'templates') await showEmailTemplates();
     else if (page === 'settings') await showSettings();
   } catch (error) {
     $('#pageContent').innerHTML = '<div class="panel"><b>Could not load this page</b><p class="muted">' + escapeHtml(error.message) + '</p><button class="btn btn-light" data-page="' + page + '">Try again</button></div>';
@@ -265,7 +267,7 @@ function addAttachments(files){
 
 function saveDraft(form){
  if(!form||!currentUser)return;
- const keys=['name','recipients','subject','message','ctaLabel','ctaUrl','attachmentUrl'],data={};
+ const keys=['name','recipients','subject','message','ctaLabel','ctaUrl','attachmentUrl','emailTemplateId'],data={};
  keys.forEach(k=>data[k]=form.elements[k].value);
  data.trackOpens=form.elements.trackOpens.checked;data.consentConfirmed=form.elements.consentConfirmed.checked;
  try{localStorage.setItem(draftKey(),JSON.stringify(data));$('#draftStatus').textContent='Saved on this device';$('#draftStatus').classList.add('saved');}catch(_){toast('Browser storage is full.');}
@@ -273,9 +275,10 @@ function saveDraft(form){
 async function restoreDraft(form){
  try{
   const data=JSON.parse(localStorage.getItem(draftKey())||'null');
-  if(data){['name','recipients','subject','message','ctaLabel','ctaUrl','attachmentUrl'].forEach(k=>{if(typeof data[k]==='string')form.elements[k].value=data[k];});form.elements.trackOpens.checked=!!data.trackOpens;form.elements.consentConfirmed.checked=!!data.consentConfirmed;}
+  if(data){['name','recipients','subject','message','ctaLabel','ctaUrl','attachmentUrl','emailTemplateId'].forEach(k=>{if(typeof data[k]==='string'&&form.elements[k])form.elements[k].value=data[k];});form.elements.trackOpens.checked=!!data.trackOpens;form.elements.consentConfirmed.checked=!!data.consentConfirmed;}
  }catch(_){}
  try{selectedAttachments=await restoreFiles();}catch(_){selectedAttachments=[];toast('Could not restore saved attachments.');}
+ if(form.elements.emailTemplateId&&!emailTemplatesCache.some(t=>t.id===form.elements.emailTemplateId.value)){const fallback=emailTemplatesCache.find(t=>Number(t.is_default)===1)||emailTemplatesCache[0];if(fallback)form.elements.emailTemplateId.value=fallback.id;}
  renderAttachments();updateRecipients();updatePreview();
  if(localStorage.getItem(draftKey())||selectedAttachments.length){$('#draftStatus').textContent='Draft restored from this device';$('#draftStatus').classList.add('saved');}
 }
@@ -291,6 +294,8 @@ function showAirvoxAI(){
 
 async function showOutreach(){
  const brandData=await api('/brand-assets'),profile=brandData.profile||null;
+ const templateData=await api('/email-templates');
+ emailTemplatesCache=templateData.templates||[];
  automaticProfileSize=Number(profile&&profile.size_bytes||0);
  attachmentBudgetBytes=Number(brandData.attachmentBudgetBytes||17*1024*1024);
  $('#pageContent').innerHTML=
@@ -300,13 +305,13 @@ async function showOutreach(){
  '<div class="compose-fields"><div class="compose-row"><label>Campaign</label><input name="name" required maxlength="100" placeholder="e.g. Export freight introduction"></div>'+
  '<div class="compose-row"><label>To</label><input name="recipients" required placeholder="Add email addresses, separated by commas"><small id="recipientCount">0 / 100</small></div>'+
  '<div class="compose-row"><label>Subject</label><input name="subject" required maxlength="180" placeholder="A logistics enquiry from AIRVOX"></div></div>'+
- '<div class="compose-toolbar"><span>MESSAGE</span><select id="messageTemplate"><option value="">Quick template…</option><option value="intro">Freight introduction</option><option value="followup">Business follow-up</option><option value="quote">Quote follow-up</option></select></div>'+
+ '<div class="compose-toolbar"><span>MESSAGE</span><select id="messageTemplate"><option value="">Quick template…</option><option value="intro">Freight introduction</option><option value="followup">Business follow-up</option><option value="quote">Quote follow-up</option></select><span>DESIGN</span><select name="emailTemplateId" id="emailDesignTemplate">'+emailTemplatesCache.map(t=>'<option value="'+escapeHtml(t.id)+'" '+(Number(t.is_default)===1?'selected':'')+'>'+escapeHtml(t.name)+(Number(t.is_default)===1?' · default':'')+'</option>').join('')+'</select></div>'+
  '<div class="field compose-body"><textarea name="message" required maxlength="12000" placeholder="Write a clear, relevant message..." spellcheck="true"></textarea></div>'+
  '<details class="compose-more"><summary>More options <small>CTA · document link · open tracking</small></summary><div class="compose-more-grid"><div class="field"><label>CTA label<input name="ctaLabel" maxlength="80" placeholder="View our services"></label></div><div class="field"><label>CTA URL<input name="ctaUrl" placeholder="https://airvoxlogistics.co.in"></label></div><div class="field full"><label>Document / catalogue link<input name="attachmentUrl" placeholder="https://..."></label></div><label class="consent full"><input type="checkbox" name="trackOpens"><span>Enable optional open tracking. Image loads can be inaccurate.</span></label></div></details>'+
  '<div class="compose-attach"><div class="inline-note">✈ &nbsp; <b>AIRVOX company profile:</b> '+(profile?'automatically attached · '+sizeLabel(automaticProfileSize):'not uploaded yet · an administrator must add it in Email Settings before campaigns can send')+'</div><label class="attach-picker" for="attachmentPicker">📎 &nbsp; Attach files</label><input id="attachmentPicker" type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt" multiple hidden><span id="attachmentHint">0 / 4 optional files</span><div id="attachmentList" class="attachment-list"></div><small>PDF, images, Word, Excel, CSV or TXT · max 10 MB each · total allowance is provider-aware and includes the permanent profile</small></div>'+
  '<div class="compose-consent"><label class="consent"><input type="checkbox" name="consentConfirmed" required><span>I confirm each recipient has agreed to receive this communication or a valid existing business relationship permits it. No scraped, purchased or unsolicited bulk lists.</span></label></div>'+
  '<div class="compose-actions"><button class="btn btn-primary compose-send" type="submit">Send individual emails ↗</button><button class="btn btn-light" type="reset">Clear draft</button><small>🔒 Private recipient delivery · unsubscribe enabled</small></div></form></section>'+
- '<aside class="compose-preview"><div class="preview-title"><div><div class="kicker">LIVE PREVIEW</div><h3>Recipient view</h3></div><span>● LIVE</span></div><div id="messagePreview" class="email-preview"><div class="email-preview-head">AIRVOX<small>LOGISTICS</small></div><h4>Your subject will appear here</h4><div class="email-preview-body">Your message preview will appear here.</div><div class="email-preview-sign">Regards,<br><b>AIRVOX Logistics Team</b><br>airvoxlogistics.co.in</div><footer>Unsubscribe link included automatically</footer></div><div class="preview-tip">✦ Each recipient gets an individual email. Other addresses are never exposed.</div><div class="preview-tip">◷ Draft text and attachments are saved in this browser, including after refresh.</div></aside></div>';
+ '<aside class="compose-preview"><div class="preview-title"><div><div class="kicker">LIVE PREVIEW</div><h3>Recipient view</h3></div><span>● LIVE</span></div><iframe id="messagePreview" class="email-preview-frame" sandbox="" title="Recipient email preview"></iframe><div class="preview-tip">✦ Choose a saved design or build a new one in Email Templates.</div><div class="preview-tip">◷ Draft text and attachments are saved in this browser, including after refresh.</div></aside></div>';
  const form=$('#campaignForm');
  await restoreDraft(form);
  form.addEventListener('input',()=>saveDraft(form));
@@ -321,6 +326,7 @@ async function showOutreach(){
  form.elements.recipients.addEventListener('input',updateRecipients);
  form.elements.message.addEventListener('input',updatePreview);
  form.elements.subject.addEventListener('input',updatePreview);
+ form.elements.emailTemplateId.addEventListener('change',function(){saveDraft(form);updatePreview();});
  $('#attachmentList').addEventListener('click',e=>{
   const b=e.target.closest('[data-remove-file]');if(!b)return;
   selectedAttachments.splice(Number(b.dataset.removeFile),1);renderAttachments();
@@ -352,11 +358,11 @@ function updateRecipients() {
 }
 function updatePreview(){
  const form=$('#campaignForm');if(!form)return;
- const subject=form.elements.subject.value.trim(),message=form.elements.message.value.trim(),preview=$('#messagePreview');
- if(!preview)return;
- const cleanMessage=escapeHtml(message.replaceAll(String.fromCharCode(13),''));
- const body=message?cleanMessage.split(String.fromCharCode(10)).join('<br>'):'Your message preview will appear here.';
- preview.innerHTML='<div class="email-preview-head"><div class="email-preview-brand"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt="AIRVOX Logistics"><span>GLOBAL FREIGHT NETWORK</span></div><div class="email-preview-flight"><div><small>MOVE BUSINESS FORWARD</small><b>Your cargo.<br><em>Our priority.</em></b><span>Air · Ocean · Land · Supply chain</span></div><strong>&#9992;</strong></div></div><h4>'+escapeHtml(subject||'Your subject will appear here')+'</h4><div class="email-preview-body">'+body+'</div><div class="email-preview-services">AIR FREIGHT · OCEAN FREIGHT · LAND TRANSPORT · CUSTOMS · WAREHOUSING</div><div class="email-preview-files">📎 AIRVOX-Company-Profile.pdf'+(selectedAttachments.length?' · '+selectedAttachments.map(f=>escapeHtml(f.name)).join(' · '):'')+'</div><div class="email-preview-sign">Kind regards,<br><b>AIRVOX Logistics Team</b><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></div><footer>Unsubscribe link included automatically</footer>';
+ const subject=form.elements.subject.value.trim(),message=form.elements.message.value.trim(),frame=$('#messagePreview');
+ if(!frame)return;
+ const selected=emailTemplatesCache.find(t=>t.id===form.elements.emailTemplateId.value)||emailTemplatesCache.find(t=>Number(t.is_default)===1)||emailTemplatesCache[0];
+ if(!selected){frame.srcdoc='<p style="font-family:Arial;padding:24px">No email design is available.</p>';return;}
+ frame.srcdoc=emailTemplatePreviewHtml(selected.html,subject,message);
 }
 
 async function submitCampaign(event){
@@ -368,7 +374,7 @@ async function submitCampaign(event){
   const data=new FormData();
   data.set('name',form.elements.name.value.trim());data.set('subject',form.elements.subject.value.trim());data.set('message',form.elements.message.value.trim());
   data.set('recipients',JSON.stringify(emails));data.set('ctaLabel',form.elements.ctaLabel.value.trim());data.set('ctaUrl',form.elements.ctaUrl.value.trim());
-  data.set('attachmentUrl',form.elements.attachmentUrl.value.trim());data.set('consentConfirmed',form.elements.consentConfirmed.checked?'true':'false');data.set('trackOpens',form.elements.trackOpens.checked?'true':'false');
+  data.set('attachmentUrl',form.elements.attachmentUrl.value.trim());data.set('templateId',form.elements.emailTemplateId.value);data.set('consentConfirmed',form.elements.consentConfirmed.checked?'true':'false');data.set('trackOpens',form.elements.trackOpens.checked?'true':'false');
   selectedAttachments.forEach(file=>data.append('attachments',file,file.name));
   const response=await fetch('/api/campaigns',{method:'POST',credentials:'same-origin',body:data});
   let result={};try{result=await response.json();}catch(_){}
@@ -447,6 +453,74 @@ async function createStaffAccount(event) {
     button.disabled = false;
     button.textContent = '＋ Create staff account';
   }
+}
+
+
+function emailTemplateStarter() {
+ return '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{subject}}</title></head>\n<body style="margin:0;padding:24px;background:#f3f5f7;font-family:Arial,Helvetica,sans-serif;color:#10233e">\n<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:640px;margin:auto;background:#fff"><tr><td style="padding:28px">\n<img src="{{logo_src}}" alt="AIRVOX Logistics" width="140" style="display:block;max-width:100%;height:auto">\n<h1 style="margin:28px 0 12px;color:#10233e">Your headline goes here.</h1>\n<p style="color:#536176;line-height:1.7">{{body_html}}</p>\n{{cta_html}}\n{{attachments_html}}\n<div style="height:48px"></div>\n<p style="font-size:10px;color:#94a0ad">{{unsubscribe_html}}</p>\n</td></tr></table>\n{{tracking_pixel}}\n</body></html>';
+}
+function emailTemplatePreviewHtml(source, subject, body) {
+ const bodyHtml=escapeHtml(String(body||'Preview message from AIRVOX.').replaceAll(String.fromCharCode(13),'')).split(String.fromCharCode(10)).join('<br>');
+ const cta='<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td style="padding:12px 18px;background:#f26722;border-radius:6px;color:#fff;font-weight:bold">Discuss Your Shipment →</td></tr></table>';
+ const attachment='<div style="padding:13px;background:#f4f6f8;border:1px solid #e4e8ed"><b>Company Profile Attached</b><br><span style="font-size:12px;color:#68778b">Explore our services, network and capabilities in detail.</span></div>';
+ const values={
+  '{{subject}}':escapeHtml(subject||'Your subject'),
+  '{{body_html}}':bodyHtml,
+  '{{logo_src}}':'https://airvoxlogistics.co.in/assets/logo_hq.png',
+  '{{cta_html}}':cta,
+  '{{attachment_url_html}}':'',
+  '{{attachments_html}}':attachment,
+  '{{unsubscribe_html}}':'<a href="#" style="color:#68778b">Unsubscribe</a>',
+  '{{tracking_pixel}}':''
+ };
+ return String(source||'').replace(/\{\{(subject|body_html|logo_src|cta_html|attachment_url_html|attachments_html|unsubscribe_html|tracking_pixel)\}\}/g,token=>values[token]||'');
+}
+async function showEmailTemplates() {
+ const data=await api('/email-templates');
+ emailTemplatesCache=data.templates||[];
+ const cards=emailTemplatesCache.map(t=>{
+  const builtin=Number(t.is_builtin)===1,isDefault=Number(t.is_default)===1;
+  return '<article class="template-card"><div class="template-card-top"><div><div class="template-card-kicker">'+(builtin?'STARTER DESIGN':'CUSTOM DESIGN')+'</div><h3>'+escapeHtml(t.name)+'</h3></div>'+(isDefault?'<span class="template-default">DEFAULT</span>':'')+'</div><p>'+(builtin?'A clean AIRVOX layout with editable message content, freight services and contact details.':'Your saved custom HTML email design.')+'</p><div class="template-card-actions"><button class="btn btn-light btn-small" data-template-edit="'+escapeHtml(t.id)+'"> '+(builtin?'Duplicate & edit':'Edit HTML')+' </button>'+(isDefault?'':'<button class="btn btn-light btn-small" data-template-default="'+escapeHtml(t.id)+'">Set default</button>')+(builtin?'':'<button class="btn btn-danger btn-small" data-template-delete="'+escapeHtml(t.id)+'">Delete</button>')+'</div></article>';
+ }).join('');
+ $('#pageContent').innerHTML=
+  '<div class="welcome"><div><div class="kicker">DESIGN WORKSPACE</div><h2>Email templates</h2><p>Save multiple designs, build a fresh layout in HTML, and pick a design for every campaign.</p></div><button class="btn btn-primary" id="createEmailTemplate">＋ Create custom template</button></div>'+
+  '<div class="template-info"><b>One campaign, one design snapshot.</b><span>Editing a saved template later will not change emails already queued or sent.</span></div>'+
+  '<div class="template-grid">'+cards+'</div>'+
+  '<div class="panel template-guide"><div class="panel-head"><h3>Build your own design</h3><span class="muted">HTML EMAIL EDITOR</span></div><p>Start from the AIRVOX layout or write a completely new HTML email. Use the live preview before saving.</p><div class="template-tokens"><b>Available placeholders</b><code>{{subject}}</code><code>{{body_html}}</code><code>{{logo_src}}</code><code>{{cta_html}}</code><code>{{attachment_url_html}}</code><code>{{attachments_html}}</code><code>{{unsubscribe_html}}</code><code>{{tracking_pixel}}</code></div></div>';
+ $('#pageContent').addEventListener('click',async function(event){
+  const edit=event.target.closest('[data-template-edit]');
+  if(edit){const t=emailTemplatesCache.find(x=>x.id===edit.dataset.templateEdit);if(t)openEmailTemplateEditor(t,Number(t.is_builtin)===1);return;}
+  const makeDefault=event.target.closest('[data-template-default]');
+  if(makeDefault){try{await api('/email-templates/default',{method:'PUT',body:JSON.stringify({id:makeDefault.dataset.templateDefault})});toast('Default email design updated.');await showEmailTemplates();}catch(error){toast(error.message);}return;}
+  const remove=event.target.closest('[data-template-delete]');
+  if(remove){if(!window.confirm('Delete this saved email template? Existing campaigns will remain unchanged.'))return;try{await api('/email-templates/'+encodeURIComponent(remove.dataset.templateDelete),{method:'DELETE',body:'{}'});toast('Template deleted.');await showEmailTemplates();}catch(error){toast(error.message);}return;}
+ });
+ $('#createEmailTemplate').addEventListener('click',function(){openEmailTemplateEditor({id:'',name:'My custom design',html:emailTemplateStarter(),is_default:0},false);});
+}
+function openEmailTemplateEditor(template,duplicate) {
+ const editingId=duplicate?'':template.id;
+ const initialName=duplicate?(template.name==='AIRVOX Minimal'?'AIRVOX Minimal Custom':template.name+' Copy'):template.name;
+ $('#pageContent').innerHTML=
+  '<div class="welcome"><div><div class="kicker">CUSTOM EMAIL DESIGN</div><h2>'+(editingId?'Edit template':'Create a custom template')+'</h2><p>Write your own email HTML, keep the unsubscribe placeholder, and preview before saving.</p></div><button class="btn btn-light" id="backToTemplates">← All templates</button></div>'+
+  '<form id="emailTemplateEditor" class="template-editor-form"><div class="panel"><div class="form-grid"><div class="field"><label>Template name<input name="name" maxlength="60" required value="'+escapeHtml(initialName)+'"></label></div><label class="consent template-default-check"><input type="checkbox" name="isDefault" '+(Number(template.is_default)===1?'checked':'')+'><span>Make this my default design for new campaigns</span></label></div></div>'+
+  '<div class="template-editor-layout"><section class="panel template-code-panel"><div class="panel-head"><h3>HTML source</h3><span class="muted">MAX 50 KB</span></div><textarea name="html" id="emailTemplateSource" class="template-code" spellcheck="false" required>'+escapeHtml(template.html||emailTemplateStarter())+'</textarea><div class="template-editor-foot"><span>Use table layouts and inline CSS for best Gmail compatibility.</span><button class="btn btn-primary" type="submit">Save template ↗</button></div></section>'+
+  '<aside class="panel template-preview-panel"><div class="panel-head"><h3>Live preview</h3><span class="status completed">SANDBOXED</span></div><iframe id="emailTemplatePreview" class="template-preview-frame" sandbox="" title="Email template preview"></iframe><p class="mail-note">Preview uses sample message text. Images may load from their hosted URL.</p></aside></div></form>';
+ $('#backToTemplates').addEventListener('click',showEmailTemplates);
+ const form=$('#emailTemplateEditor'),source=$('#emailTemplateSource'),frame=$('#emailTemplatePreview');
+ function refreshPreview(){frame.srcdoc=emailTemplatePreviewHtml(source.value,'Move Your Business Globally.','Hello,\\n\\nWe help businesses move cargo by air, ocean and land, with customs clearance support.');}
+ source.addEventListener('input',refreshPreview);
+ refreshPreview();
+ form.addEventListener('submit',async function(event){
+  event.preventDefault();
+  const button=form.querySelector('button[type="submit"]'),payload={name:form.elements.name.value.trim(),html:form.elements.html.value,isDefault:form.elements.isDefault.checked};
+  button.disabled=true;button.textContent='Saving design...';
+  try{
+   const path=editingId?'/email-templates/'+encodeURIComponent(editingId):'/email-templates';
+   await api(path,{method:editingId?'PUT':'POST',body:JSON.stringify(payload)});
+   toast('Email template saved. You can select it in Email Outreach.');
+   await showEmailTemplates();
+  }catch(error){toast(error.message);button.disabled=false;button.textContent='Save template ↗';}
+ });
 }
 
 async function showSettings() {
