@@ -1,0 +1,455 @@
+import { connect } from 'cloudflare:sockets';
+
+interface Env {
+  DB: D1Database;
+  EMAIL_QUEUE: Queue<{ campaignId: string }>;
+  ASSETS: Fetcher;
+  CREDENTIAL_ENCRYPTION_KEY: string;
+  SETUP_TOKEN: string;
+  UNSUBSCRIBE_SECRET: string;
+}
+
+type User = { id: string; email: string; role: string };
+type MailConfig = {
+  provider: string; sender_name: string; sender_address: string; smtp_host: string;
+  smtp_port: number; encrypted_password: string; password_iv: string;
+};
+type SMTPConnection = {
+  socket: ReturnType<typeof connect>;
+  reader: ReadableStreamDefaultReader<Uint8Array>;
+  writer: WritableStreamDefaultWriter<Uint8Array>;
+  buffer: string;
+};
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const SESSION_SECONDS = 60 * 60 * 24 * 7;
+const COOKIE = 'airvox_session';
+
+function json(data: unknown, status = 200, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
+  });
+}
+function fail(message: string, status = 400) { return json({ error: message }, status); }
+function id() { return crypto.randomUUID(); }
+function now() { return new Date().toISOString(); }
+function hex(bytes: Uint8Array) { return [...bytes].map(x => x.toString(16).padStart(2, '0')).join(''); }
+function fromB64(value: string) { return Uint8Array.from(atob(value), c => c.charCodeAt(0)); }
+function toB64(bytes: Uint8Array) {
+  let binary = ''; for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+function b64url(value: string) { return btoa(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, ''); }
+function safeEqual(a: string, b: string) {
+  const aa = encoder.encode(a); const bb = encoder.encode(b);
+  if (aa.length !== bb.length) return false;
+  let diff = 0; for (let i = 0; i < aa.length; i++) diff |= aa[i] ^ bb[i]; return diff === 0;
+}
+async function sha256(value: string) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))); }
+async function passwordHash(password: string, salt: Uint8Array) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, key, 256));
+}
+async function encryptCredential(password: string, env: Env) {
+  const raw = fromB64(env.CREDENTIAL_ENCRYPTION_KEY || '');
+  if (raw.length !== 32) throw new Error('CREDENTIAL_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(password));
+  return { encrypted_password: toB64(new Uint8Array(cipher)), password_iv: toB64(iv) };
+}
+async function decryptCredential(ciphertext: string, iv: string, env: Env) {
+  const raw = fromB64(env.CREDENTIAL_ENCRYPTION_KEY || '');
+  if (raw.length !== 32) throw new Error('Credential encryption key is unavailable.');
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(iv) }, key, fromB64(ciphertext));
+  return decoder.decode(plain);
+}
+async function hmac(value: string, secret: string) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(value))));
+}
+function cookieValue(request: Request, name: string) {
+  const raw = request.headers.get('cookie') || '';
+  return raw.split(';').map(v => v.trim()).find(v => v.startsWith(`${name}=`))?.slice(name.length + 1) || '';
+}
+function cookie(token: string, maxAge: number, request: Request) {
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  return `${COOKIE}=${token}; Path=/; HttpOnly${secure}; SameSite=Strict; Max-Age=${maxAge}`;
+}
+function originOkay(request: Request) {
+  const origin = request.headers.get('origin');
+  if (!origin) return true;
+  try { return new URL(origin).host === new URL(request.url).host; } catch { return false; }
+}
+async function body<T>(request: Request): Promise<T> { return await request.json() as T; }
+function validEmail(email: string) { return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) && email.length <= 254; }
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] || c));
+}
+function encodeHeader(value: string) { return `=?UTF-8?B?${toB64(encoder.encode(value))}?=`; }
+function base64Lines(value: string) { return value.match(/.{1,76}/g)?.join('\r\n') || ''; }
+function getHost(host: string) {
+  const allowed = ['smtp.gmail.com', 'smtp.zoho.com', 'smtp.zoho.in', 'smtp.zoho.eu'];
+  if (!allowed.includes(host)) throw new Error('Unsupported SMTP host. Choose Gmail or Zoho from Settings.');
+  return host;
+}
+
+async function smtpReadLine(conn: SMTPConnection): Promise<string> {
+  while (!conn.buffer.includes('\r\n')) {
+    const part = await conn.reader.read();
+    if (part.done) throw new Error('SMTP server closed the connection unexpectedly.');
+    conn.buffer += decoder.decode(part.value, { stream: true });
+    if (conn.buffer.length > 65536) throw new Error('SMTP response was too large.');
+  }
+  const end = conn.buffer.indexOf('\r\n');
+  const line = conn.buffer.slice(0, end);
+  conn.buffer = conn.buffer.slice(end + 2);
+  return line;
+}
+async function smtpReply(conn: SMTPConnection) {
+  const lines: string[] = [];
+  let line = await smtpReadLine(conn);
+  lines.push(line);
+  const code = Number(line.slice(0, 3));
+  if (!Number.isFinite(code)) throw new Error('Invalid response from SMTP server.');
+  while (line[3] === '-') { line = await smtpReadLine(conn); lines.push(line); if (lines.length > 30) throw new Error('SMTP response contained too many lines.'); }
+  return { code, text: lines.join('\n') };
+}
+async function smtpWrite(conn: SMTPConnection, line: string) { await conn.writer.write(encoder.encode(`${line}\r\n`)); }
+async function smtpCommand(conn: SMTPConnection, command: string, expected: number[]) {
+  await smtpWrite(conn, command);
+  const reply = await smtpReply(conn);
+  if (!expected.includes(reply.code)) throw new Error(`SMTP ${reply.code}: ${reply.text.replace(/\r?\n/g, ' ').slice(0, 180)}`);
+  return reply;
+}
+async function smtpConnect(config: MailConfig, password: string): Promise<SMTPConnection> {
+  const socket = connect({ hostname: getHost(config.smtp_host), port: config.smtp_port }, { secureTransport: 'on' });
+  let conn: SMTPConnection | undefined;
+  try {
+    await socket.opened;
+    conn = { socket, reader: socket.readable.getReader(), writer: socket.writable.getWriter(), buffer: '' };
+    const greeting = await smtpReply(conn);
+    if (greeting.code !== 220) throw new Error(`SMTP server rejected connection: ${greeting.code}`);
+    await smtpCommand(conn, 'EHLO airvox-business-portal.local', [250]);
+    await smtpCommand(conn, 'AUTH LOGIN', [334]);
+    await smtpCommand(conn, toB64(encoder.encode(config.sender_address)), [334]);
+    await smtpCommand(conn, toB64(encoder.encode(password)), [235]);
+    return conn;
+  } catch (error) {
+    if (conn) await smtpClose(conn);
+    else { try { await socket.close(); } catch { /* socket never opened */ } }
+    throw error;
+  }
+}
+async function smtpClose(conn: SMTPConnection) {
+  try { await smtpCommand(conn, 'QUIT', [221]); } catch { /* best-effort close */ }
+  try { await conn.writer.close(); } catch { /* already closed */ }
+  try { await conn.reader.cancel(); } catch { /* already closed */ }
+  try { await conn.socket.close(); } catch { /* already closed */ }
+}
+async function testSmtp(config: MailConfig, password: string) {
+  const conn = await smtpConnect(config, password);
+  try { await smtpCommand(conn, 'NOOP', [250]); }
+  finally { await smtpClose(conn); }
+}
+function htmlForEmail(bodyText: string, ctaLabel: string | null, ctaUrl: string | null, attachmentUrl: string | null, unsubscribeUrl: string) {
+  const text = escapeHtml(bodyText).replace(/\r?\n/g, '<br>');
+  const cta = ctaLabel && ctaUrl ? `<p style="margin:28px 0"><a href="${escapeHtml(ctaUrl)}" style="background:#176fc2;color:#fff;padding:13px 20px;border-radius:7px;text-decoration:none;font-weight:700">${escapeHtml(ctaLabel)}</a></p>` : '';
+  const attachment = attachmentUrl ? `<p style="margin:18px 0"><a href="${escapeHtml(attachmentUrl)}" style="color:#176fc2">View attached document / PDF</a></p>` : '';
+  return `<!doctype html><html><body style="margin:0;background:#f4f7fb;font-family:Arial,sans-serif;color:#25344a"><div style="max-width:640px;margin:32px auto;background:#fff;border:1px solid #e5eaf1;border-radius:12px;overflow:hidden"><div style="padding:24px 32px;background:#0b1b32;color:#fff;font-size:20px;font-weight:700;letter-spacing:2px">AIRVOX</div><div style="padding:32px;line-height:1.75;font-size:15px">${text}${cta}${attachment}<p style="margin-top:30px">Regards,<br><strong>AIRVOX Logistics Team</strong><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></p></div><div style="padding:18px 32px;background:#f7f9fc;border-top:1px solid #e7edf4;font-size:11px;color:#718096">You are receiving this business message from AIRVOX. <a href="${unsubscribeUrl}">Unsubscribe</a> from future messages.</div></div></body></html>`;
+}
+async function sendOne(env: Env, campaign: any, recipient: string, config: MailConfig) {
+  const password = await decryptCredential(config.encrypted_password, config.password_iv, env);
+  const conn = await smtpConnect(config, password);
+  const senderName = config.sender_name.replace(/[\r\n]/g, ' ').slice(0, 100);
+  const subject = String(campaign.subject).replace(/[\r\n]/g, ' ').slice(0, 180);
+  const sig = await hmac(recipient.toLowerCase(), env.UNSUBSCRIBE_SECRET || '');
+  const baseUrl = String(campaign.app_base_url || 'https://airvoxlogistics.co.in').replace(/\/$/, '');
+  const unsubscribeUrl = `${baseUrl}/unsubscribe?email=${encodeURIComponent(recipient)}&sig=${sig}`;
+  const attachmentLine = campaign.attachment_url ? `\n\nDocument / PDF: ${campaign.attachment_url}` : '';
+  const plain = `${campaign.body}${attachmentLine}\n\nRegards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: ${unsubscribeUrl}`;
+  const html = htmlForEmail(campaign.body, campaign.cta_label, campaign.cta_url, campaign.attachment_url, unsubscribeUrl);
+  const boundary = `airvox_${crypto.randomUUID().replace(/-/g, '')}`;
+  const message = [
+    `From: ${encodeHeader(senderName)} <${config.sender_address}>`,
+    `To: ${recipient}`,
+    `Subject: ${encodeHeader(subject)}`,
+    `List-Unsubscribe: <${unsubscribeUrl}>`,
+    'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    base64Lines(toB64(encoder.encode(plain))),
+    `--${boundary}`,
+    'Content-Type: text/html; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    base64Lines(toB64(encoder.encode(html))),
+    `--${boundary}--`,
+    '',
+  ].join('\r\n').split('\r\n').map(line => line.startsWith('.') ? `.${line}` : line).join('\r\n');
+  try {
+    await smtpCommand(conn, `MAIL FROM:<${config.sender_address}>`, [250]);
+    await smtpCommand(conn, `RCPT TO:<${recipient}>`, [250, 251]);
+    await smtpCommand(conn, 'DATA', [354]);
+    await conn.writer.write(encoder.encode(`${message.replace(/\r?\n/g, '\r\n')}\r\n.\r\n`));
+    const reply = await smtpReply(conn);
+    if (reply.code !== 250) throw new Error(`SMTP ${reply.code}: ${reply.text.slice(0, 180)}`);
+  } finally { await smtpClose(conn); }
+}
+
+async function currentUser(request: Request, env: Env): Promise<User | null> {
+  const token = cookieValue(request, COOKIE);
+  if (!token) return null;
+  const tokenHash = await sha256(token);
+  const row = await env.DB.prepare(`SELECT users.id, users.email, users.role FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>?`).bind(tokenHash, Math.floor(Date.now() / 1000)).first<User>();
+  return row || null;
+}
+async function requireUser(request: Request, env: Env) {
+  const user = await currentUser(request, env);
+  return user;
+}
+async function settingsRow(env: Env) { return env.DB.prepare('SELECT * FROM email_settings WHERE id=1').first<MailConfig>(); }
+
+async function api(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/api/, '');
+  const method = request.method.toUpperCase();
+  if (method !== 'GET' && !originOkay(request)) return fail('Request origin could not be verified.', 403);
+
+  if (path === '/status' && method === 'GET') {
+    const userCount = await env.DB.prepare('SELECT COUNT(*) AS count FROM users').first<{ count: number }>();
+    const user = await currentUser(request, env);
+    return json({ initialized: (userCount?.count || 0) > 0, authenticated: !!user, user: user ? { id: user.id, email: user.email } : undefined });
+  }
+
+  if (path === '/setup' && method === 'POST') {
+    const input = await body<{ email: string; password: string; setupToken: string }>(request);
+    if (!env.SETUP_TOKEN || !safeEqual(input.setupToken || '', env.SETUP_TOKEN)) return fail('Invalid one-time setup token.', 403);
+    const email = String(input.email || '').trim().toLowerCase();
+    const password = String(input.password || '');
+    if (!validEmail(email)) return fail('Enter a valid admin email address.');
+    if (password.length < 12 || password.length > 128) return fail('Use a password between 12 and 128 characters.');
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const hash = await passwordHash(password, salt);
+    const userId = id();
+    try {
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO setup_lock(id,created_at) VALUES(1,?)').bind(now()),
+        env.DB.prepare('INSERT INTO users(id,email,password_hash,password_salt,role,created_at) VALUES(?,?,?,?,?,?)').bind(userId, email, toB64(hash), toB64(salt), 'admin', now()),
+      ]);
+    } catch {
+      return fail('Initial administrator setup has already been completed.', 409);
+    }
+    const token = toB64(crypto.getRandomValues(new Uint8Array(32))).replace(/=+$/g, '');
+    await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)').bind(await sha256(token), userId, Math.floor(Date.now() / 1000) + SESSION_SECONDS, now()).run();
+    return json({ success: true }, 201, { 'set-cookie': cookie(token, SESSION_SECONDS, request) });
+  }
+
+  if (path === '/login' && method === 'POST') {
+    const input = await body<{ email: string; password: string }>(request);
+    const email = String(input.email || '').trim().toLowerCase();
+    const password = String(input.password || '');
+    if (!validEmail(email) || !password) return fail('Email or password is incorrect.', 401);
+    const t = Math.floor(Date.now() / 1000);
+    const attempt = await env.DB.prepare('SELECT attempts,window_started_at,blocked_until FROM login_attempts WHERE email=?').bind(email).first<any>();
+    if (attempt?.blocked_until > t) return fail('Too many login attempts. Try again later.', 429);
+    const user = await env.DB.prepare('SELECT * FROM users WHERE email=?').bind(email).first<any>();
+    const candidate = user ? await passwordHash(password, fromB64(user.password_salt)) : await passwordHash(password, new Uint8Array(16));
+    const valid = !!user && safeEqual(toB64(candidate), user.password_hash);
+    if (!valid) {
+      const windowStarted = !attempt || t - attempt.window_started_at > 900 ? t : attempt.window_started_at;
+      const attempts = !attempt || t - attempt.window_started_at > 900 ? 1 : (attempt.attempts || 0) + 1;
+      const blockedUntil = attempts >= 5 ? t + 900 : 0;
+      await env.DB.prepare('INSERT INTO login_attempts(email,attempts,window_started_at,blocked_until) VALUES(?,?,?,?) ON CONFLICT(email) DO UPDATE SET attempts=excluded.attempts,window_started_at=excluded.window_started_at,blocked_until=excluded.blocked_until').bind(email, attempts, windowStarted, blockedUntil).run();
+      return fail('Email or password is incorrect.', 401);
+    }
+    await env.DB.prepare('DELETE FROM login_attempts WHERE email=?').bind(email).run();
+    const token = toB64(crypto.getRandomValues(new Uint8Array(32))).replace(/=+$/g, '');
+    await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)').bind(await sha256(token), user.id, t + SESSION_SECONDS, now()).run();
+    return json({ user: { id: user.id, email: user.email } }, 200, { 'set-cookie': cookie(token, SESSION_SECONDS, request) });
+  }
+
+  if (path === '/logout' && method === 'POST') {
+    const token = cookieValue(request, COOKIE);
+    if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha256(token)).run();
+    return json({ success: true }, 200, { 'set-cookie': cookie('', 0, request) });
+  }
+
+  if (path.startsWith('/unsubscribe') && method === 'GET') return unsubscribe(request, env);
+
+  const user = await requireUser(request, env);
+  if (!user) return fail('Please log in to continue.', 401);
+
+  if (path === '/overview' && method === 'GET') {
+    const stats = await env.DB.prepare(`SELECT COUNT(*) AS campaigns, COALESCE(SUM(total_recipients),0) AS recipients, COALESCE(SUM(sent_count),0) AS sent, COALESCE(SUM(failed_count),0) AS failed FROM campaigns`).first<any>();
+    const recent = await env.DB.prepare('SELECT id,name,subject,status,total_recipients,sent_count,failed_count,created_at FROM campaigns ORDER BY created_at DESC LIMIT 6').all();
+    const configured = await env.DB.prepare('SELECT sender_address FROM email_settings WHERE id=1').first<any>();
+    return json({ stats, recent: recent.results, mailConfigured: !!configured });
+  }
+
+  if (path === '/campaigns' && method === 'GET') {
+    const campaigns = await env.DB.prepare('SELECT id,name,subject,status,total_recipients,sent_count,failed_count,created_at,completed_at FROM campaigns ORDER BY created_at DESC LIMIT 100').all();
+    return json({ campaigns: campaigns.results });
+  }
+
+  if (path.startsWith('/campaigns/') && method === 'GET') {
+    const campaignId = path.split('/')[2];
+    const campaign = await env.DB.prepare('SELECT * FROM campaigns WHERE id=?').bind(campaignId).first<any>();
+    if (!campaign) return fail('Campaign not found.', 404);
+    const recipients = await env.DB.prepare('SELECT id,email,status,error_message,sent_at FROM recipients WHERE campaign_id=? ORDER BY created_at ASC').bind(campaignId).all();
+    return json({ campaign, recipients: recipients.results });
+  }
+
+  if (path === '/campaigns' && method === 'POST') {
+    const input = await body<{ name: string; subject: string; message: string; recipients: string[]; ctaLabel?: string; ctaUrl?: string; attachmentUrl?: string; consentConfirmed: boolean }>(request);
+    const name = String(input.name || 'New campaign').trim().slice(0, 100);
+    const subject = String(input.subject || '').trim();
+    const message = String(input.message || '').trim();
+    if (!subject || subject.length > 180 || !message || message.length > 12000) return fail('Add a subject and message (maximum 12,000 characters).');
+    if (!input.consentConfirmed) return fail('Confirm that recipients have permission to receive this message.');
+    if (!Array.isArray(input.recipients)) return fail('Add at least one recipient.');
+    const submitted = input.recipients.map(e => String(e).trim().toLowerCase()).filter(Boolean);
+    if (!submitted.length) return fail('No email addresses were found.');
+    if (submitted.some(email => !validEmail(email))) return fail('One or more email addresses are invalid. Correct them before creating the campaign.');
+    const recipients = [...new Set(submitted)];
+    if (recipients.length > 100) return fail('A campaign can contain at most 100 recipients.');
+    const mail = await settingsRow(env);
+    if (!mail) return fail('Configure a Gmail or Zoho sender in Settings before creating a campaign.', 409);
+    if (!env.UNSUBSCRIBE_SECRET || env.UNSUBSCRIBE_SECRET.length < 32) return fail('UNSUBSCRIBE_SECRET is not configured on the server.', 503);
+    const active = await env.DB.prepare('SELECT COUNT(*) AS count FROM campaigns WHERE status IN (\'queued\',\'sending\')').first<any>();
+    if ((active?.count || 0) >= 5) return fail('Please wait for an active campaign to finish before creating another.', 429);
+    const suppressedRows = await env.DB.prepare(`SELECT email FROM suppression_list WHERE email IN (${recipients.map(() => '?').join(',')})`).bind(...recipients).all<any>();
+    const suppressed = new Set(suppressedRows.results.map((r: any) => r.email.toLowerCase()));
+    const allowed = recipients.filter(email => !suppressed.has(email));
+    if (!allowed.length) return fail('All submitted addresses are on the suppression list.');
+    const campaignId = id();
+    const cleanUrl = input.ctaUrl ? String(input.ctaUrl).trim() : '';
+    const attachmentUrl = input.attachmentUrl ? String(input.attachmentUrl).trim() : '';
+    if (cleanUrl && !/^https:\/\//i.test(cleanUrl)) return fail('CTA link must start with https://.');
+    if (attachmentUrl && !/^https:\/\//i.test(attachmentUrl)) return fail('Document link must start with https://.');
+    const createdAt = now();
+    await env.DB.prepare('INSERT INTO campaigns(id,name,subject,body,cta_label,cta_url,attachment_url,status,total_recipients,created_by,created_at,consent_confirmed,app_base_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?)').bind(campaignId, name, subject, message, String(input.ctaLabel || '').slice(0, 80) || null, cleanUrl || null, attachmentUrl || null, 'queued', allowed.length, user.id, createdAt, url.origin).run();
+    const statements = allowed.map(email => env.DB.prepare('INSERT INTO recipients(id,campaign_id,email,status,created_at) VALUES(?,?,?,?,?)').bind(id(), campaignId, email, 'pending', createdAt));
+    await env.DB.batch(statements);
+    try {
+      await env.EMAIL_QUEUE.send({ campaignId });
+    } catch {
+      await env.DB.prepare("UPDATE campaigns SET status='failed',completed_at=? WHERE id=?").bind(now(), campaignId).run();
+      await env.DB.prepare("UPDATE recipients SET status='failed',error_message='The email queue could not accept this campaign. No messages were sent.' WHERE campaign_id=? AND status='pending'").bind(campaignId).run();
+      await env.DB.prepare('UPDATE campaigns SET failed_count=total_recipients WHERE id=?').bind(campaignId).run();
+      return fail('The campaign could not be queued. No emails were sent; please try again later.', 503);
+    }
+    return json({ campaignId, total: allowed.length, suppressed: recipients.length - allowed.length }, 201);
+  }
+
+  if (path === '/settings' && method === 'GET') {
+    const s = await env.DB.prepare('SELECT provider,sender_name,sender_address,smtp_host,smtp_port,updated_at FROM email_settings WHERE id=1').first<any>();
+    return json({ settings: s ? { ...s, configured: true } : { provider: 'gmail', sender_name: 'AIRVOX Logistics', sender_address: '', smtp_host: 'smtp.gmail.com', smtp_port: 465, configured: false } });
+  }
+
+  if (path === '/settings' && method === 'PUT') {
+    const input = await body<{ provider: string; senderName: string; senderAddress: string; smtpHost: string; smtpPort: number; appPassword: string }>(request);
+    const provider = input.provider === 'zoho' ? 'zoho' : 'gmail';
+    const host = provider === 'gmail' ? 'smtp.gmail.com' : (['smtp.zoho.com', 'smtp.zoho.in', 'smtp.zoho.eu'].includes(input.smtpHost) ? input.smtpHost : 'smtp.zoho.in');
+    const email = String(input.senderAddress || '').trim().toLowerCase();
+    const password = String(input.appPassword || '').replace(/\s/g, '');
+    if (!validEmail(email)) return fail('Enter the sender mailbox address.');
+    if (password.length > 256) return fail('App password is too long.');
+    const existing = await settingsRow(env);
+    if (!password && !existing) return fail('Enter the app password.');
+    if (!password && existing && (existing.provider !== provider || existing.sender_address.toLowerCase() !== email || existing.smtp_host !== host)) {
+      return fail('Enter the app password when changing the provider or sender mailbox.');
+    }
+    const encrypted = password ? await encryptCredential(password, env) : { encrypted_password: existing!.encrypted_password, password_iv: existing!.password_iv };
+    await env.DB.prepare(`INSERT INTO email_settings(id,provider,sender_name,sender_address,smtp_host,smtp_port,encrypted_password,password_iv,updated_at) VALUES(1,?,?,?,?,465,?,?,?) ON CONFLICT(id) DO UPDATE SET provider=excluded.provider,sender_name=excluded.sender_name,sender_address=excluded.sender_address,smtp_host=excluded.smtp_host,smtp_port=465,encrypted_password=excluded.encrypted_password,password_iv=excluded.password_iv,updated_at=excluded.updated_at`).bind(provider, String(input.senderName || 'AIRVOX Logistics').trim().slice(0, 100), email, host, encrypted.encrypted_password, encrypted.password_iv, now()).run();
+    return json({ success: true });
+  }
+
+  if (path === '/settings/test' && method === 'POST') {
+    const s = await settingsRow(env);
+    if (!s) return fail('Save your sender settings first.', 409);
+    try { await testSmtp(s, await decryptCredential(s.encrypted_password, s.password_iv, env)); }
+    catch (e) { return fail(e instanceof Error ? e.message : 'SMTP test failed.', 502); }
+    return json({ success: true, message: 'SMTP authentication succeeded. No email was sent.' });
+  }
+
+  return fail('Not found.', 404);
+}
+
+async function unsubscribe(request: Request, env: Env) {
+  const url = new URL(request.url);
+  const email = (url.searchParams.get('email') || '').trim().toLowerCase();
+  const signature = url.searchParams.get('sig') || '';
+  if (!validEmail(email) || !env.UNSUBSCRIBE_SECRET) return new Response('Invalid unsubscribe link.', { status: 400 });
+  if (request.method === 'POST') {
+    const content = await request.text();
+    if (content !== 'List-Unsubscribe=One-Click') return new Response('Invalid unsubscribe request.', { status: 400 });
+  } else if (request.method !== 'GET') return new Response('Method not allowed.', { status: 405 });
+  const expected = await hmac(email, env.UNSUBSCRIBE_SECRET);
+  if (!safeEqual(signature, expected)) return new Response('Invalid unsubscribe link.', { status: 403 });
+  await env.DB.prepare('INSERT INTO suppression_list(email,reason,created_at) VALUES(?,?,?) ON CONFLICT(email) DO NOTHING').bind(email, 'unsubscribe', now()).run();
+  if (request.method === 'POST') return new Response(null, { status: 200, headers: { 'cache-control': 'no-store' } });
+  return new Response('<!doctype html><html><body style="font-family:Arial;background:#f4f7fb;padding:48px;color:#172b45"><main style="max-width:520px;margin:auto;background:white;padding:32px;border-radius:12px"><h2>You are unsubscribed</h2><p>This email address has been added to the AIRVOX suppression list.</p></main></body></html>', { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
+async function consumeQueue(batch: MessageBatch<{ campaignId: string }>, env: Env) {
+  for (const message of batch.messages) {
+    const campaignId = message.body.campaignId;
+    const campaign = await env.DB.prepare('SELECT * FROM campaigns WHERE id=?').bind(campaignId).first<any>();
+    if (!campaign || !['queued', 'sending'].includes(campaign.status)) { message.ack(); continue; }
+    const mail = await settingsRow(env);
+    const interrupted = await env.DB.prepare("SELECT id FROM recipients WHERE campaign_id=? AND status='sending' LIMIT 1").bind(campaignId).first<any>();
+    if (interrupted) {
+      await env.DB.prepare("UPDATE recipients SET status='failed',error_message='Delivery outcome could not be confirmed after a worker interruption. Check the sender mailbox before retrying.' WHERE id=?").bind(interrupted.id).run();
+      await env.DB.prepare('UPDATE campaigns SET failed_count=failed_count+1 WHERE id=?').bind(campaignId).run();
+    }
+    const next = await env.DB.prepare('SELECT id,email FROM recipients WHERE campaign_id=? AND status=\'pending\' ORDER BY created_at ASC LIMIT 1').bind(campaignId).first<any>();
+    if (!next) {
+      await env.DB.prepare('UPDATE campaigns SET status=\'completed\',completed_at=? WHERE id=?').bind(now(), campaignId).run();
+      message.ack(); continue;
+    }
+    const claimed = await env.DB.prepare('UPDATE recipients SET status=\'sending\' WHERE id=? AND status=\'pending\'').bind(next.id).run();
+    if ((claimed.meta?.changes || 0) === 0) { message.ack(); continue; }
+    await env.DB.prepare('UPDATE campaigns SET status=\'sending\' WHERE id=?').bind(campaignId).run();
+    try {
+      if (!mail) throw new Error('Sender settings were removed before sending.');
+      await sendOne(env, campaign, next.email, mail);
+      await env.DB.prepare('UPDATE recipients SET status=\'sent\',sent_at=?,error_message=NULL WHERE id=?').bind(now(), next.id).run();
+      await env.DB.prepare('UPDATE campaigns SET sent_count=sent_count+1 WHERE id=?').bind(campaignId).run();
+    } catch (error) {
+      const messageText = error instanceof Error ? error.message.slice(0, 240) : 'Email delivery failed.';
+      await env.DB.prepare('UPDATE recipients SET status=\'failed\',error_message=? WHERE id=?').bind(messageText, next.id).run();
+      await env.DB.prepare('UPDATE campaigns SET failed_count=failed_count+1 WHERE id=?').bind(campaignId).run();
+    }
+    const remaining = await env.DB.prepare('SELECT COUNT(*) AS count FROM recipients WHERE campaign_id=? AND status=\'pending\'').bind(campaignId).first<any>();
+    if ((remaining?.count || 0) > 0) await env.EMAIL_QUEUE.send({ campaignId }, { delaySeconds: 1 });
+    else await env.DB.prepare('UPDATE campaigns SET status=\'completed\',completed_at=? WHERE id=?').bind(now(), campaignId).run();
+    message.ack();
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    let response: Response;
+    if (url.pathname.startsWith('/api/')) response = await api(request, env);
+    else if (url.pathname === '/unsubscribe') response = await unsubscribe(request, env);
+    else response = await env.ASSETS.fetch(request);
+    const headers = new Headers(response.headers);
+    headers.set('X-Content-Type-Options', 'nosniff');
+    headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+    headers.set('X-Frame-Options', 'DENY');
+    headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  },
+  async queue(batch: MessageBatch<{ campaignId: string }>, env: Env) { await consumeQueue(batch, env); },
+} satisfies ExportedHandler<Env, { campaignId: string }>;
