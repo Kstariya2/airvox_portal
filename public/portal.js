@@ -594,8 +594,10 @@ async function showCampaignDetail(campaignId) {
   const attachments = data.attachments || [];
   const opened = recipients.filter(function (r) { return !!r.first_opened_at; }).length;
   const canDelete = currentUser && currentUser.role === 'admin' && ['completed', 'failed'].includes(String(campaign.status));
+  const pendingCount = recipients.filter(function (r) { return r.status === 'pending'; }).length;
+  const canResume = currentUser && currentUser.role === 'admin' && campaign.status === 'sending' && pendingCount > 0;
   $('#pageContent').innerHTML =
-    '<div class="welcome"><div><div class="kicker">RECIPIENT DELIVERY</div><h2>' + escapeHtml(campaign.name || 'Campaign details') + '</h2><p>' + escapeHtml(campaign.subject || '') + '</p></div><div class="campaign-header-actions"><button class="btn btn-light" data-page="campaigns">← All campaigns</button>' + (canDelete ? '<button class="btn btn-danger btn-small" data-action="campaign-delete" data-id="' + escapeHtml(campaign.id) + '">Delete campaign</button>' : '') + '</div></div>' +
+    '<div class="welcome"><div><div class="kicker">RECIPIENT DELIVERY</div><h2>' + escapeHtml(campaign.name || 'Campaign details') + '</h2><p>' + escapeHtml(campaign.subject || '') + '</p></div><div class="campaign-header-actions"><button class="btn btn-light" data-page="campaigns">← All campaigns</button>' + (canResume ? '<button class="btn btn-primary btn-small" data-action="campaign-resume" data-id="' + escapeHtml(campaign.id) + '">Resume ' + pendingCount + ' pending</button>' : '') + (canDelete ? '<button class="btn btn-danger btn-small" data-action="campaign-delete" data-id="' + escapeHtml(campaign.id) + '">Delete campaign</button>' : '') + '</div></div>' +
     '<div class="stats">' +
       '<div class="stat"><div class="stat-top">RECIPIENTS</div><strong>' + recipients.length + '</strong><small>Individual messages</small></div>' +
       '<div class="stat"><div class="stat-top">SENT</div><strong>' + Number(campaign.sent_count || 0) + '</strong><small>Accepted by the SMTP server</small></div>' +
@@ -876,6 +878,16 @@ async function handleAction(action, id, status, value) {
   if (action === 'campaign-detail') {
     try { await showCampaignDetail(id); }
     catch (error) { toast(error.message); }
+    return;
+  }
+  if (action === 'campaign-resume') {
+    const confirmed = window.confirm('Resume the pending recipients? Any recipient currently marked SENDING will be marked FAILED with an uncertain-delivery note and will NOT be resent, to avoid accidental duplicate emails. Check the sender mailbox before manually retrying that address.');
+    if (!confirmed) return;
+    try {
+      const result = await api('/campaigns/' + encodeURIComponent(id) + '/resume', { method: 'POST', body: '{}' });
+      toast('Campaign resumed. ' + Number(result.pending || 0) + ' pending recipients re-queued.');
+      await showCampaignDetail(id);
+    } catch (error) { toast(error.message); }
     return;
   }
   if (action === 'campaign-delete') {
