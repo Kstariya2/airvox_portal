@@ -722,8 +722,8 @@ async function api(request: Request, env: Env): Promise<Response> {
     if(file.size>MAX_PROFILE_PDF_BYTES)return fail('The company-profile PDF must be 12 MB or smaller.');
     const bytes=new Uint8Array(await file.arrayBuffer());
     if(decoder.decode(bytes.subarray(0,5))!=='%PDF-')return fail('The selected file is not a valid PDF.');
-    const active=await env.DB.prepare("SELECT COUNT(*) AS count FROM campaigns WHERE status IN ('queued','sending')").first<any>();
-    if((active?.count||0)>0)return fail('Wait until the active campaign finishes before replacing the company profile.',409);
+    // Campaign emails link to the shared profile URL, so replacing the PDF
+    // is safe while campaigns are active and avoids blocking routine updates.
     const assetId=id(),createdAt=now(),filename=safeAttachmentName(file.name);
     const statements:any[]=[env.DB.prepare("INSERT INTO brand_assets(id,asset_type,filename,content_type,size_bytes,created_at,updated_by) VALUES(?,?,?,?,?,?,?)").bind(assetId,'company_profile_pdf',filename,'application/pdf',file.size,createdAt,user.id)];
     for(let offset=0,index=0;offset<bytes.length;offset+=D1_BLOB_CHUNK_BYTES,index++)statements.push(env.DB.prepare('INSERT INTO brand_asset_chunks(asset_id,chunk_index,data) VALUES(?,?,?)').bind(assetId,index,bytes.slice(offset,offset+D1_BLOB_CHUNK_BYTES)));
