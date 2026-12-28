@@ -15,7 +15,7 @@ jobs:
       - name: Expand source archive
         run: |
           set -euo pipefail
-          cat source/part-[0-5].b64 source/part-6-*.b64 | tr -d '\n' | base64 -d > /tmp/AIRVOX-Business-Portal-Source.zip
+          cat source/part-[0-5].b64 source/part-6-a.b64 source/part-6-b.b64 | tr -d '\n' | base64 -d > /tmp/AIRVOX-Business-Portal-Source.zip
           mkdir -p .airvox-unpack
           unzip -q /tmp/AIRVOX-Business-Portal-Source.zip -d .airvox-unpack
           cp -a .airvox-unpack/airvox-business-portal/. .
