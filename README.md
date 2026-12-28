@@ -23,7 +23,7 @@ The connected Cloudflare account has these resources created for this project:
 - D1 database: `airvox-business-portal`
 - Queue: `airvox-email-jobs`
 
-The D1 tables have been created and checked. The queue is created but currently has no producer or consumer binding; those become active after deploying this project. The app has not been deployed yet.
+The D1 tables have been created and checked. The email queue has been created. The dedicated Worker `airvox-business-portal` and its `workers.dev` hostname have also been provisioned. It currently serves a temporary deployment-pending response until the application deployment runs. The three runtime secrets (`CREDENTIAL_ENCRYPTION_KEY`, `SETUP_TOKEN`, and `UNSUBSCRIBE_SECRET`) are already stored as encrypted Worker secrets.
 
 ## Requirements
 
@@ -62,32 +62,15 @@ The Vite development server proxies `/api/*` requests to the local Worker at `ht
 
 The `wrangler.jsonc` file already points to the project D1 database and Queue. It does not include any Gmail or Zoho credentials.
 
-Install dependencies, then add the three production secrets interactively:
+The Worker is provisioned and its three runtime secrets are already stored in Cloudflare as encrypted secrets. For automated deployment, create a Cloudflare account API token with **Workers Editor** access scoped to the existing `airvox-business-portal` Worker. Add it to the private GitHub repository as an Actions secret named `CLOUDFLARE_API_TOKEN`.
 
-```bash
-npx wrangler secret put CREDENTIAL_ENCRYPTION_KEY
-npx wrangler secret put SETUP_TOKEN
-npx wrangler secret put UNSUBSCRIBE_SECRET
-```
-
-Generate strong random values locally. `CREDENTIAL_ENCRYPTION_KEY` must be base64 for 32 random bytes. `SETUP_TOKEN` should be a long random one-time setup value. `UNSUBSCRIBE_SECRET` should be a separate long random secret.
-
-Apply migrations and deploy:
-
-```bash
-npx wrangler d1 migrations apply airvox-business-portal --remote
-npm run deploy
-```
+In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**. Save the token there; do not commit it or paste it into chat. Then open **Actions → Build and deploy AIRVOX Portal → Run workflow**. The workflow installs dependencies, builds the frontend, validates the Worker bundle, and deploys the app while preserving the existing encrypted runtime secrets.
 
 The D1 schema was initialized through the Cloudflare API already. The migration uses `CREATE TABLE IF NOT EXISTS`, so applying it registers the schema migration without replacing existing records.
 
-After the first successful administrator setup, remove the one-time setup secret:
+After the first successful administrator setup, remove the one-time `SETUP_TOKEN` Worker secret from Cloudflare's Worker settings. The one-time setup endpoint is also blocked after the first administrator has been created.
 
-```bash
-npx wrangler secret delete SETUP_TOKEN
-```
-
-Set up the account's `workers.dev` subdomain in the Cloudflare dashboard if it is not already enabled. The app should be served over HTTPS.
+The account's `workers.dev` subdomain is already enabled. The portal will be served over HTTPS.
 
 ## First administrator login
 
