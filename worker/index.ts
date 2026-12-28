@@ -530,7 +530,7 @@ async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,r
  if(total>attachmentBudget(config.provider))throw new Error('Attachments exceed the safe size for this email provider. Reduce the files and retry.');
  const logo=await loadAirvoxLogo(),logoSrc=logo?'cid:airvox-logo':AIRVOX_LOGO_URL;
  const password=await decryptCredential(config.encrypted_password,config.password_iv,env),conn=await smtpConnect(config,password);
- const senderName=config.sender_name.replace(/[\r\n]/g,' ').slice(0,100),subject=String(campaign.subject).replace(/[\r\n]/g,' ').slice(0,180);
+ const senderName=normalizeSenderDisplayName(config.sender_name),subject=String(campaign.subject).replace(/[\r\n]/g,' ').slice(0,180);
  const sig=await hmac(recipient.toLowerCase(),env.UNSUBSCRIBE_SECRET||'');
  let baseUrl=String(campaign.app_base_url||'https://airvoxlogistics.co.in');if(baseUrl.endsWith('/'))baseUrl=baseUrl.slice(0,-1);
  const unsubscribeUrl=baseUrl+'/unsubscribe?email='+encodeURIComponent(recipient)+'&sig='+sig;
@@ -578,8 +578,8 @@ async function requireUser(request: Request, env: Env) {
   return user;
 }
 function normalizeSenderDisplayName(value: string | null | undefined) {
-  const clean = String(value || '').replace(/[\\r\\n]/g, ' ').trim().slice(0, 100);
-  return !clean || /^airvox\\s+logistics$/i.test(clean) ? 'Airvox Logistics' : clean;
+  const clean = String(value || '').replace(/[\r\n]/g, ' ').trim().slice(0, 100);
+  return !clean || /^airvox\s+logistics$/i.test(clean) ? 'Airvox Logistics' : clean;
 }
 async function settingsRow(env: Env) {
   const row = await env.DB.prepare('SELECT * FROM email_settings WHERE id=1').first<MailConfig>();
