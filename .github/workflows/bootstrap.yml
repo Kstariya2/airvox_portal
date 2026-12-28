@@ -7,11 +7,12 @@ on:
 permissions:
   contents: write
 jobs:
-  unpack:
+  unpack-and-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Expand source bundle
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Expand source archive
         run: |
           set -euo pipefail
           cat source/part-*.b64 | tr -d '\n' | base64 -d > /tmp/AIRVOX-Business-Portal-Source.zip
@@ -24,9 +25,22 @@ jobs:
           git add -A
           git commit -m 'chore: unpack AIRVOX portal source'
           git push
-      - uses: actions/setup-node@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm install --no-audit --no-fund
-      - run: npm run build
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build React frontend and Worker
+        run: npm run build
+      - name: Deploy to Cloudflare Workers
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: 96d1adbb7775398d2e408ec574ac9aa3
+          command: deploy
+      - name: Explain deployment prerequisite
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN == '' }}
+        run: echo 'Build completed. Add CLOUDFLARE_API_TOKEN as a repository secret and run the Deploy workflow to publish.'
