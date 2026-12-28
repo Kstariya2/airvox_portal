@@ -34,12 +34,16 @@ jobs:
       - name: Build React frontend and Worker
         run: npm run build
       - name: Deploy to Cloudflare Workers
-        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        if: ${{ env.CF_TOKEN != '' }}
         uses: cloudflare/wrangler-action@v3
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          apiToken: ${{ env.CF_TOKEN }}
           accountId: 96d1adbb7775398d2e408ec574ac9aa3
           command: deploy
       - name: Explain deployment prerequisite
-        if: ${{ secrets.CLOUDFLARE_API_TOKEN == '' }}
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        if: ${{ env.CF_TOKEN == '' }}
         run: echo 'Build completed. Add CLOUDFLARE_API_TOKEN as a repository secret and run the Deploy workflow to publish.'
