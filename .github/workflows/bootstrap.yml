@@ -15,7 +15,7 @@ jobs:
       - name: Expand source archive
         run: |
           set -euo pipefail
-          cat source/part-*.b64 | tr -d '\n' | base64 -d > /tmp/AIRVOX-Business-Portal-Source.zip
+          cat source/part-[0-5].b64 source/part-6-*.b64 | tr -d '\n' | base64 -d > /tmp/AIRVOX-Business-Portal-Source.zip
           mkdir -p .airvox-unpack
           unzip -q /tmp/AIRVOX-Business-Portal-Source.zip -d .airvox-unpack
           cp -a .airvox-unpack/airvox-business-portal/. .
@@ -29,7 +29,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Build React frontend and Worker
