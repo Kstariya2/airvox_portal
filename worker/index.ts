@@ -423,8 +423,8 @@ function messageHtmlToPlainText(value:string):string {
   .replace(/&nbsp;/gi,' ')
   .replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>')
   .replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'")
-  .replace(/&#(\d+);/g,(_m,code)=>String.fromCodePoint(Number(code)))
-  .replace(/&#x([0-9a-f]+);/gi,(_m,code)=>String.fromCodePoint(parseInt(code,16)))
+  .replace(/&#(\d+);/g,(_m,code)=>{const n=Number(code);return Number.isInteger(n)&&n>=0&&n<=0x10ffff?String.fromCodePoint(n):'';})
+  .replace(/&#x([0-9a-f]+);/gi,(_m,code)=>{const n=parseInt(code,16);return Number.isInteger(n)&&n>=0&&n<=0x10ffff?String.fromCodePoint(n):'';})
   .replace(/\n{3,}/g,'\n\n').trim();
 }
 
@@ -745,7 +745,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const input=await body<{name:string;contentHtml:string}>(request);
     const name=String(input.name||'').trim().slice(0,80),raw=String(input.contentHtml||''),content=normalizeEmailMessageHtml(raw);
     if(name.length<2)return fail('Give this saved message a name of at least 2 characters.');
-    if(raw.length>20000||!messageHtmlToPlainText(content))return fail('Write a message before saving it (maximum 20,000 characters).');
+    if(raw.length>50000||!messageHtmlToPlainText(content)||messageHtmlToPlainText(content).length>12000)return fail('Write a message before saving it (maximum 12,000 text characters).');
     try{await env.DB.prepare('UPDATE saved_messages SET name=?,content_html=?,updated_at=? WHERE id=? AND user_id=?').bind(name,content,now(),messageId,user.id).run();}
     catch{return fail('A saved message with that name already exists. Choose another name.',409);}
     return json({success:true,message:{id:messageId,name,content_html:content}});
