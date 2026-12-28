@@ -454,6 +454,7 @@ function compileEmailTemplate(templateHtml:string,bodyText:string,ctaLabel:strin
  const tracking=trackingUrl?'<img src="'+escapeHtml(trackingUrl)+'" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">':'';
  const replacements:Record<string,string>={'{{subject}}':escapeHtml(subject),'{{body_html}}':bodyHtml,'{{logo_src}}':escapeHtml(logoSrc),'{{cta_html}}':cta,'{{attachment_url_html}}':attachmentLink,'{{attachments_html}}':profileCard,'{{unsubscribe_html}}':unsubscribe,'{{tracking_pixel}}':tracking};
  let html=String(templateHtml||'').replace(/\{\{(subject|body_html|logo_src|cta_html|attachment_url_html|attachments_html|unsubscribe_html|tracking_pixel)\}\}/g,token=>replacements[token]??'');
+ if(!String(templateHtml||'').includes('{{attachments_html}}'))html+='<p><a href="'+escapeHtml(companyProfileUrl)+'" style="color:#f26722;font-weight:bold;text-decoration:none">View Airvox Logistics company profile &#8599;</a></p>';
  if(!String(templateHtml||'').includes('{{unsubscribe_html}}'))html+=unsubscribe;
  if(!String(templateHtml||'').includes('{{tracking_pixel}}'))html+=tracking;
  return html;
