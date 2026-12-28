@@ -305,7 +305,7 @@ function showAirvoxAI(){
 }
 
 function sanitizeComposerHtml(value){
- let html=String(value||'').slice(0,20000);
+ let html=String(value||'').slice(0,50000);
  html=html.replace(/<!--([\s\S]*?)-->/g,'');
  html=html.replace(/<\s*(script|style|iframe|object|embed|form|input|button|video|audio|svg|math)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,'');
  html=html.replace(/<\s*(script|style|iframe|object|embed|form|input|button|video|audio|svg|math)\b[^>]*\/?>/gi,'');
@@ -346,7 +346,7 @@ function sanitizeComposerHtml(value){
  return html.trim();
 }
 function previewMessageHtml(value){
- const raw=String(value||'').trim();
+ const raw=String(value||'').trim().slice(0,50000);
  if(!raw)return '';
  const hasMarkup=/<\/?[a-z][a-z0-9:-]*(?:\s[^>]*)?>/i.test(raw);
  const html=hasMarkup?raw:escapeHtml(raw.replaceAll(String.fromCharCode(13),'')).split(String.fromCharCode(10)).join('<br>');
@@ -356,6 +356,7 @@ function setMessageEditorContent(value){
  const editor=$('#messageEditor'),form=$('#campaignForm');
  if(!editor||!form)return;
  editor.innerHTML=previewMessageHtml(value);
+ messageSelectionRange=null;
  form.elements.message.value=editor.innerHTML;
  updatePreview();
 }
@@ -406,6 +407,7 @@ async function saveCurrentMessage(form){
  try{
   const result=await api(path,{method:current?'PUT':'POST',body:JSON.stringify(payload)});
   await reloadSavedMessages(form,result.message.id);
+  if(result.message.content_html)setMessageEditorContent(result.message.content_html);
   form.elements.message.value=editor.innerHTML;
   saveDraft(form);
   toast(current?'Saved message updated.':'Message saved to your library.');
@@ -479,7 +481,7 @@ async function showOutreach(){
  $('#savedMessageSelect').addEventListener('change',function(){
   const value=this.value,previous=selectedSavedMessageId;
   if(value==='__new_message__'){
-   if(editor.innerText.trim()&&!window.confirm('Start a new blank message? Your current draft will remain saved.')){this.value=previous;return;}
+   if(editor.innerText.trim()&&!window.confirm('Start a new blank message? The current message text will be replaced in this composer.')){this.value=previous;return;}
    selectedSavedMessageId='';this.value='';form.elements.savedMessageId.value='';
    setMessageEditorContent('');saveDraft(form);
    $('#deleteSavedMessage').disabled=true;$('#saveMessageButton').textContent='Save message';
