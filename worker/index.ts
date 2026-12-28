@@ -126,7 +126,7 @@ async function smtpCommand(conn: SMTPConnection, command: string, expected: numb
   return reply;
 }
 async function smtpConnect(config: MailConfig, password: string): Promise<SMTPConnection> {
-  const socket = connect({ hostname: getHost(config.smtp_host), port: config.smtp_port }, { secureTransport: 'on' });
+  const socket = connect({ hostname: getHost(config.smtp_host), port: config.smtp_port }, { secureTransport: 'on' as const, allowHalfOpen: true });
   let conn: SMTPConnection | undefined;
   try {
     await socket.opened;
