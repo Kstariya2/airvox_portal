@@ -482,6 +482,14 @@ async function api(request: Request, env: Env): Promise<Response> {
       .bind(templateId,name,html,makeDefault?1:0,user.id,stamp,stamp).run();
     return json({success:true,template:{id:templateId,name,html,is_builtin:0,is_default:makeDefault?1:0,created_at:stamp,updated_at:stamp}},201);
   }
+  if(path==='/email-templates/default'&&method==='PUT'){
+    if(user.role!=='admin')return fail('Only administrators can change the default email design.',403);
+    const input=await body<{id:string}>(request),templateId=String(input.id||'');
+    const target=await env.DB.prepare('SELECT id FROM email_templates WHERE id=?').bind(templateId).first<any>();
+    if(!target)return fail('Email template not found.',404);
+    await env.DB.prepare('UPDATE email_templates SET is_default=CASE WHEN id=? THEN 1 ELSE 0 END').bind(templateId).run();
+    return json({success:true,defaultTemplateId:templateId});
+  }
   const emailTemplateMatch=path.match(/^\/email-templates\/([^/]+)$/);
   if(emailTemplateMatch&&method==='PUT'){
     if(user.role!=='admin')return fail('Only administrators can edit email templates.',403);
