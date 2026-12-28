@@ -464,9 +464,18 @@ function getHost(host: string) {
   return host;
 }
 
+const SMTP_OPERATION_TIMEOUT_MS = 20000;
+async function smtpWithTimeout<T>(operation: Promise<T>, label: string, timeoutMs = SMTP_OPERATION_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([operation, new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('SMTP timeout while ' + label + '.')), timeoutMs);
+    })]);
+  } finally { if (timer !== undefined) clearTimeout(timer); }
+}
 async function smtpReadLine(conn: SMTPConnection): Promise<string> {
   while (!conn.buffer.includes('\r\n')) {
-    const part = await conn.reader.read();
+    const part = await smtpWithTimeout(conn.reader.read(), 'waiting for server response');
     if (part.done) throw new Error('SMTP server closed the connection unexpectedly.');
     conn.buffer += decoder.decode(part.value, { stream: true });
     if (conn.buffer.length > 65536) throw new Error('SMTP response was too large.');
@@ -485,7 +494,7 @@ async function smtpReply(conn: SMTPConnection) {
   while (line[3] === '-') { line = await smtpReadLine(conn); lines.push(line); if (lines.length > 30) throw new Error('SMTP response contained too many lines.'); }
   return { code, text: lines.join('\n') };
 }
-async function smtpWrite(conn: SMTPConnection, line: string) { await conn.writer.write(encoder.encode(`${line}\r\n`)); }
+async function smtpWrite(conn: SMTPConnection, line: string) { await smtpWithTimeout(conn.writer.write(encoder.encode(`${line}\r\n`)), 'writing to server'); }
 async function smtpCommand(conn: SMTPConnection, command: string, expected: number[]) {
   await smtpWrite(conn, command);
   const reply = await smtpReply(conn);
@@ -496,7 +505,7 @@ async function smtpConnect(config: MailConfig, password: string): Promise<SMTPCo
   const socket = connect({ hostname: getHost(config.smtp_host), port: config.smtp_port }, { secureTransport: 'on' as const, allowHalfOpen: true });
   let conn: SMTPConnection | undefined;
   try {
-    await socket.opened;
+    await smtpWithTimeout(socket.opened, 'connecting to server');
     conn = { socket, reader: socket.readable.getReader(), writer: socket.writable.getWriter(), buffer: '' };
     const greeting = await smtpReply(conn);
     if (greeting.code !== 220) throw new Error(`SMTP server rejected connection: ${greeting.code}`);
@@ -512,9 +521,9 @@ async function smtpConnect(config: MailConfig, password: string): Promise<SMTPCo
   }
 }
 async function smtpClose(conn: SMTPConnection) {
-  try { await smtpCommand(conn, 'QUIT', [221]); } catch { /* best-effort close */ }
-  try { await conn.writer.close(); } catch { /* already closed */ }
+  // Never wait for a QUIT reply: some SMTP servers stall after accepting DATA.
   try { await conn.reader.cancel(); } catch { /* already closed */ }
+  try { await conn.writer.abort(); } catch { /* already closed */ }
   try { await conn.socket.close(); } catch { /* already closed */ }
 }
 async function testSmtp(config: MailConfig, password: string) {
@@ -529,7 +538,7 @@ async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,r
  const total=attachments.reduce((sum:number,item:any)=>sum+Number(item.size_bytes||item.data?.byteLength||0),0);
  if(total>attachmentBudget(config.provider))throw new Error('Attachments exceed the safe size for this email provider. Reduce the files and retry.');
  const logo=await loadAirvoxLogo(),logoSrc=logo?'cid:airvox-logo':AIRVOX_LOGO_URL;
- const password=await decryptCredential(config.encrypted_password,config.password_iv,env),conn=await smtpConnect(config,password);
+ const password=await decryptCredential(config.encrypted_password,config.password_iv,env);
  const senderName=normalizeSenderDisplayName(config.sender_name),subject=String(campaign.subject).replace(/[\r\n]/g,' ').slice(0,180);
  const sig=await hmac(recipient.toLowerCase(),env.UNSUBSCRIBE_SECRET||'');
  let baseUrl=String(campaign.app_base_url||'https://airvoxlogistics.co.in');if(baseUrl.endsWith('/'))baseUrl=baseUrl.slice(0,-1);
@@ -557,11 +566,12 @@ async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,r
  lines.push('--'+mixed+'--','');
  const message=lines.join('\r\n').split('\r\n').map(line=>line.startsWith('.')?'.'+line:line).join('\r\n');
  if(encoder.encode(message).byteLength>MAX_EMAIL_MESSAGE_BYTES)throw new Error('The encoded message is over the 24 MB delivery safety cap. Reduce the attachments.');
+ const conn=await smtpConnect(config,password);
  try{
   await smtpCommand(conn,'MAIL FROM:<'+config.sender_address+'>',[250]);
   await smtpCommand(conn,'RCPT TO:<'+recipient+'>',[250,251]);
   await smtpCommand(conn,'DATA',[354]);
-  await conn.writer.write(encoder.encode(message.replace(/\r?\n/g,'\r\n')+'\r\n.\r\n'));
+  await smtpWithTimeout(conn.writer.write(encoder.encode(message.replace(/\r?\n/g,'\r\n')+'\r\n.\r\n')), 'uploading the email message', 30000);
   const reply=await smtpReply(conn);if(reply.code!==250)throw new Error('SMTP '+reply.code+': '+reply.text.slice(0,180));
  }finally{await smtpClose(conn);}
 }
@@ -904,6 +914,29 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({ campaigns: campaigns.results });
   }
 
+  const campaignResumeMatch = path.match(/^\/campaigns\/([^/]+)\/resume$/);
+  if (campaignResumeMatch && method === 'POST') {
+    if (user.role !== 'admin') return fail('Only administrators can resume campaigns.', 403);
+    const campaignId = decodeURIComponent(campaignResumeMatch[1]);
+    const existing = await env.DB.prepare('SELECT id,status FROM campaigns WHERE id=?').bind(campaignId).first<any>();
+    if (!existing) return fail('Campaign not found.', 404);
+    if (String(existing.status) !== 'sending') return fail('Only a stalled sending campaign can be resumed.', 409);
+    const pending = await env.DB.prepare("SELECT COUNT(*) AS count FROM recipients WHERE campaign_id=? AND status='pending'").bind(campaignId).first<any>();
+    if (Number(pending?.count || 0) < 1) return fail('There are no pending recipients to resume.', 409);
+    const uncertain = await env.DB.prepare("UPDATE recipients SET status='failed',error_message='Delivery outcome could not be confirmed during manual recovery. Check the sender mailbox before retrying.' WHERE campaign_id=? AND status='sending'").bind(campaignId).run();
+    if (Number(uncertain.meta?.changes || 0) > 0) {
+      await env.DB.prepare('UPDATE campaigns SET failed_count=failed_count+? WHERE id=?').bind(Number(uncertain.meta.changes), campaignId).run();
+    }
+    const resumed = await env.DB.prepare("UPDATE campaigns SET status='queued',completed_at=NULL WHERE id=? AND status='sending'").bind(campaignId).run();
+    if (Number(resumed.meta?.changes || 0) === 0) return fail('Campaign state changed. Refresh and try again.', 409);
+    try { await env.EMAIL_QUEUE.send({ campaignId }); }
+    catch {
+      await env.DB.prepare("UPDATE campaigns SET status='failed',completed_at=? WHERE id=? AND status='queued'").bind(now(), campaignId).run();
+      return fail('The campaign could not be re-queued. Pending recipients were preserved.', 503);
+    }
+    return json({ success: true, pending: Number(pending.count), uncertainMarkedFailed: Number(uncertain.meta?.changes || 0) });
+  }
+
   const campaignDeleteMatch = path.match(/^\/campaigns\/([^/]+)$/);
   if (campaignDeleteMatch && method === 'DELETE') {
     if (user.role !== 'admin') return fail('Only administrators can delete campaign history.', 403);
@@ -1105,12 +1138,12 @@ async function consumeQueue(batch: MessageBatch<{ campaignId: string }>, env: En
     try {
       if (!mail) throw new Error('Sender settings were removed before sending.');
       await sendOne(env, campaign, next.email, mail, next.id);
-      await env.DB.prepare('UPDATE recipients SET status=\'sent\',sent_at=?,error_message=NULL WHERE id=?').bind(now(), next.id).run();
-      await env.DB.prepare('UPDATE campaigns SET sent_count=sent_count+1 WHERE id=?').bind(campaignId).run();
+      const markedSent = await env.DB.prepare("UPDATE recipients SET status='sent',sent_at=?,error_message=NULL WHERE id=? AND status='sending'").bind(now(), next.id).run();
+      if (Number(markedSent.meta?.changes || 0) > 0) await env.DB.prepare('UPDATE campaigns SET sent_count=sent_count+1 WHERE id=?').bind(campaignId).run();
     } catch (error) {
       const messageText = error instanceof Error ? error.message.slice(0, 240) : 'Email delivery failed.';
-      await env.DB.prepare('UPDATE recipients SET status=\'failed\',error_message=? WHERE id=?').bind(messageText, next.id).run();
-      await env.DB.prepare('UPDATE campaigns SET failed_count=failed_count+1 WHERE id=?').bind(campaignId).run();
+      const markedFailed = await env.DB.prepare("UPDATE recipients SET status='failed',error_message=? WHERE id=? AND status='sending'").bind(messageText, next.id).run();
+      if (Number(markedFailed.meta?.changes || 0) > 0) await env.DB.prepare('UPDATE campaigns SET failed_count=failed_count+1 WHERE id=?').bind(campaignId).run();
     }
     const remaining = await env.DB.prepare('SELECT COUNT(*) AS count FROM recipients WHERE campaign_id=? AND status=\'pending\'').bind(campaignId).first<any>();
     if ((remaining?.count || 0) > 0) await env.EMAIL_QUEUE.send({ campaignId }, { delaySeconds: 1 });
