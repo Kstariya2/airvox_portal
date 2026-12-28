@@ -16,9 +16,6 @@
       "migrations_dir": "migrations"
     }
   ],
-  "limits": {
-    "cpu_ms": 30000
-  },
   "queues": {
     "producers": [
       {
