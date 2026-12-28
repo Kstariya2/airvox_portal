@@ -17,7 +17,7 @@ jobs:
           set -euo pipefail
           cat source/part-[0-5].b64 source/part-6-a.b64 source/part-6-ab.b64 source/part-6-b.b64 | tr -d '\n' | base64 -d > /tmp/AIRVOX-Business-Portal-Source.zip
           mkdir -p .airvox-unpack
-          unzip -q /tmp/AIRVOX-Business-Portal-Source.zip -d .airvox-unpack
+          unzip -q /tmp/AIRVOX-Business-Portal-Source.zip -x 'airvox-business-portal/.github/workflows/bootstrap.yml' -d .airvox-unpack
           cp -a .airvox-unpack/airvox-business-portal/. .
           rm -rf .airvox-unpack source SOURCE_READY
           git config user.name 'github-actions[bot]'
