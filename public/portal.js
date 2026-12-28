@@ -264,7 +264,7 @@ function addAttachments(files){
   const sum=selectedAttachments.reduce((s,x)=>s+x.size,0),available=Math.max(0,attachmentBudgetBytes-automaticProfileSize);
   if(!allowedExtensions.includes(ext)){toast('Unsupported file type. Use PDF, images, Word, Excel, CSV or TXT.');continue;}
   if(f.size>10*1024*1024){toast(f.name+' is over 10 MB.');continue;}
-  if(selectedAttachments.length>=4||sum+f.size>available){toast('The AIRVOX profile is included automatically. Available combined limit: '+sizeLabel(available)+'.');break;}
+  if(selectedAttachments.length>=4||sum+f.size>available){toast('The Airvox Logistics profile is included automatically. Available combined limit: '+sizeLabel(available)+'.');break;}
   selectedAttachments.push(f);
  }
  renderAttachments();
@@ -774,7 +774,7 @@ async function showSettings() {
   $('#pageContent').insertAdjacentHTML('beforeend',
     '<section class="panel brand-assets-panel"><div class="panel-head"><h3>Automatic company profile PDF</h3><span class="muted">ATTACHED TO EVERY EMAIL</span></div>' +
     '<div class="settings-line"><span>Profile status</span><b>' + (profile ? 'READY · AUTO-ATTACH ON' : 'NOT UPLOADED') + '</b></div>' +
-    (profile ? '<div class="settings-line"><span>Stored file</span><b>AIRVOX-Company-Profile.pdf · ' + sizeLabel(profile.size_bytes) + '</b></div><div class="settings-line"><span>Uploaded</span><b>' + escapeHtml(new Date(profile.created_at).toLocaleString()) + '</b></div>' : '<div class="inline-note">Upload the company profile once. It will be attached automatically to every individual recipient email.</div>') +
+    (profile ? '<div class="settings-line"><span>Stored file</span><b>Airvox-Logistics-Company-Profile.pdf · ' + sizeLabel(profile.size_bytes) + '</b></div><div class="settings-line"><span>Uploaded</span><b>' + escapeHtml(new Date(profile.created_at).toLocaleString()) + '</b></div>' : '<div class="inline-note">Upload the company profile once. It will be attached automatically to every individual recipient email.</div>') +
     '<form id="brandAssetForm"><div class="form-grid"><div class="field full"><label>Company profile PDF<input name="profile" type="file" accept=".pdf,application/pdf" required></label></div></div>' +
     '<div class="form-actions"><button class="btn btn-primary" type="submit">' + (profile ? 'Replace company profile' : 'Upload company profile') + ' ↗</button>' + (profile ? '<button class="btn btn-light" type="button" id="removeBrandProfile">Remove profile</button>' : '') + '</div>' +
     '<div class="inline-note">PDF only · max 12 MB. Stored privately in D1 chunks. Available extra-file size is adjusted to Gmail or Zoho encoding limits.</div></form></section>');
