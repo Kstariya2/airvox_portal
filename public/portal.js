@@ -189,6 +189,7 @@ function showOutreach() {
         '<div class="field"><label>Call-to-action label (optional)<input name="ctaLabel" maxlength="80" placeholder="View our services"></label></div>' +
         '<div class="field"><label>Call-to-action URL (HTTPS)<input name="ctaUrl" placeholder="https://airvoxlogistics.co.in"></label></div>' +
         '<div class="field full"><label>Document / catalogue link (optional)<input name="attachmentUrl" placeholder="https://..."></label></div>' +
+      '<div class="field full"><label class="consent"><input type="checkbox" name="trackOpens"><span>Enable optional open tracking. The email will include a clear notice. Loading images may register an open; privacy protections can make this signal inaccurate.</span></label></div>' +
       '</div>' +
       '<label class="consent"><input type="checkbox" name="consentConfirmed" required><span>I confirm that every recipient has agreed to receive this communication or that a valid existing business relationship permits it. I will not use scraped, purchased or unsolicited bulk email lists.</span></label>' +
       '<div class="form-actions"><button class="btn btn-primary" type="submit">Queue individual emails ↗</button><button class="btn btn-light" type="reset">Clear form</button></div>' +
@@ -199,6 +200,7 @@ function showOutreach() {
   recipientInput.addEventListener('input', updateRecipients);
   form.elements.message.addEventListener('input', updatePreview);
   form.elements.subject.addEventListener('input', updatePreview);
+  form.elements.trackOpens.addEventListener('change', updatePreview);
   form.addEventListener('submit', submitCampaign);
   form.addEventListener('reset', function () { window.setTimeout(function () { updateRecipients(); updatePreview(); }, 0); });
   updateRecipients();
@@ -217,7 +219,8 @@ function updatePreview() {
   if (!form) return;
   const subject = form.elements.subject.value.trim();
   const message = form.elements.message.value.trim();
-  $('#messagePreview').textContent = (subject ? 'Subject: ' + subject + '\n\n' : '') + (message || 'Your message preview will appear here.') + '\n\nRegards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in';
+  const trackingNote = form.elements.trackOpens.checked ? '\n\n[Email footer: Optional open analytics is enabled. Loading images may register an open.]' : '';
+  $('#messagePreview').textContent = (subject ? 'Subject: ' + subject + '\n\n' : '') + (message || 'Your message preview will appear here.') + '\n\nRegards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in' + trackingNote;
 }
 async function submitCampaign(event) {
   event.preventDefault();
@@ -232,7 +235,8 @@ async function submitCampaign(event) {
     ctaLabel: form.elements.ctaLabel.value.trim(),
     ctaUrl: form.elements.ctaUrl.value.trim(),
     attachmentUrl: form.elements.attachmentUrl.value.trim(),
-    consentConfirmed: form.elements.consentConfirmed.checked
+    consentConfirmed: form.elements.consentConfirmed.checked,
+    trackOpens: form.elements.trackOpens.checked
   };
   const button = form.querySelector('button[type="submit"]');
   button.disabled = true;
@@ -253,11 +257,29 @@ async function showCampaigns() {
   const data = await api('/campaigns');
   const campaigns = data.campaigns || [];
   $('#pageContent').innerHTML =
-    '<div class="welcome"><div><div class="kicker">OUTREACH ACTIVITY</div><h2>Campaign history</h2><p>Server-side campaign and recipient records stored in Cloudflare D1.</p></div><button class="btn btn-primary" data-page="outreach">＋ New campaign</button></div>' +
+    '<div class="welcome"><div><div class="kicker">OUTREACH ACTIVITY</div><h2>Campaign history</h2><p>Delivery and optional open-detection status for each campaign.</p></div><button class="btn btn-primary" data-page="outreach">＋ New campaign</button></div>' +
     '<div class="panel"><div class="panel-head"><h3>All campaigns</h3><span class="muted">' + campaigns.length + ' RECORDS</span></div>' +
-    (campaigns.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>CAMPAIGN</th><th>RECIPIENTS</th><th>SENT</th><th>FAILED</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody>' +
-      campaigns.map(function (c) { return '<tr><td><b>' + escapeHtml(c.name) + '</b><br><span class="muted">' + escapeHtml(c.subject) + '</span></td><td>' + Number(c.total_recipients || 0) + '</td><td>' + Number(c.sent_count || 0) + '</td><td>' + Number(c.failed_count || 0) + '</td><td>' + pill(c.status) + '</td><td>' + escapeHtml(new Date(c.created_at).toLocaleDateString()) + '</td></tr>'; }).join('') +
+    (campaigns.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>CAMPAIGN</th><th>RECIPIENTS</th><th>SENT</th><th>OPENED</th><th>FAILED</th><th>STATUS</th><th>CREATED</th><th></th></tr></thead><tbody>' +
+      campaigns.map(function (c) { return '<tr><td><b>' + escapeHtml(c.name) + '</b><br><span class="muted">' + escapeHtml(c.subject) + '</span></td><td>' + Number(c.total_recipients || 0) + '</td><td>' + Number(c.sent_count || 0) + '</td><td>' + (c.track_opens ? Number(c.opened_count || 0) + ' / ' + Number(c.total_recipients || 0) : 'Off') + '</td><td>' + Number(c.failed_count || 0) + '</td><td>' + pill(c.status) + '</td><td>' + escapeHtml(new Date(c.created_at).toLocaleDateString()) + '</td><td><button class="btn btn-light btn-small" data-action="campaign-detail" data-id="' + escapeHtml(c.id) + '">Recipients</button></td></tr>'; }).join('') +
     '</tbody></table></div>' : '<div class="empty">No campaigns yet. Start by writing a relevant message for approved recipients.</div>') + '</div>';
+}
+async function showCampaignDetail(campaignId) {
+  const data = await api('/campaigns/' + encodeURIComponent(campaignId));
+  const campaign = data.campaign || {};
+  const recipients = data.recipients || [];
+  const opened = recipients.filter(function (r) { return !!r.first_opened_at; }).length;
+  $('#pageContent').innerHTML =
+    '<div class="welcome"><div><div class="kicker">RECIPIENT DELIVERY</div><h2>' + escapeHtml(campaign.name || 'Campaign details') + '</h2><p>' + escapeHtml(campaign.subject || '') + '</p></div><button class="btn btn-light" data-page="campaigns">← All campaigns</button></div>' +
+    '<div class="stats">' +
+      '<div class="stat"><div class="stat-top">RECIPIENTS</div><strong>' + recipients.length + '</strong><small>Individual messages</small></div>' +
+      '<div class="stat"><div class="stat-top">SENT</div><strong>' + Number(campaign.sent_count || 0) + '</strong><small>Accepted by the SMTP server</small></div>' +
+      '<div class="stat"><div class="stat-top">OPEN DETECTED</div><strong>' + (campaign.track_opens ? opened : 'Off') + '</strong><small>' + (campaign.track_opens ? 'Image-load signals only' : 'Tracking disabled') + '</small></div>' +
+    '</div>' +
+    '<div class="panel"><div class="panel-head"><h3>Recipient status</h3><span class="muted">' + recipients.length + ' CONTACTS</span></div>' +
+    (recipients.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>EMAIL</th><th>DELIVERY</th><th>OPEN DETECTION</th><th>FIRST DETECTED</th></tr></thead><tbody>' +
+      recipients.map(function (r) { const openedAt = r.first_opened_at ? new Date(r.first_opened_at).toLocaleString() : 'Not detected'; const openState = campaign.track_opens ? (r.first_opened_at ? '<span class="status completed">OPEN DETECTED</span>' : '<span class="status new">NOT DETECTED</span>') : '<span class="muted">Off</span>'; return '<tr><td><b>' + escapeHtml(r.email) + '</b></td><td>' + pill(r.status) + '</td><td>' + openState + '</td><td>' + escapeHtml(openedAt) + '</td></tr>'; }).join('') +
+    '</tbody></table></div>' : '<div class="empty">No recipients are recorded for this campaign.</div>') +
+    '<div class="mail-note">“Open detected” means the email image was loaded. It is not proof that the recipient read the message. Mail privacy proxies can create automatic or missed detections.</div></div>';
 }
 async function showSettings() {
   const data = await api('/settings');
@@ -364,6 +386,11 @@ async function testMail() {
 }
 
 async function handleAction(action, id, status) {
+  if (action === 'campaign-detail') {
+    try { await showCampaignDetail(id); }
+    catch (error) { toast(error.message); }
+    return;
+  }
   if (action === 'quote-status') {
     try {
       await api('/quotes/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ status: status }) });
