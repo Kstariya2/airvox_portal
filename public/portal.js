@@ -480,7 +480,12 @@ async function showEmailTemplates() {
  emailTemplatesCache=data.templates||[];
  const cards=emailTemplatesCache.map(t=>{
   const builtin=Number(t.is_builtin)===1,isDefault=Number(t.is_default)===1;
-  return '<article class="template-card"><div class="template-card-top"><div><div class="template-card-kicker">'+(builtin?'STARTER DESIGN':'CUSTOM DESIGN')+'</div><h3>'+escapeHtml(t.name)+'</h3></div>'+(isDefault?'<span class="template-default">DEFAULT</span>':'')+'</div><p>'+(builtin?'A clean AIRVOX layout with editable message content, freight services and contact details.':'Your saved custom HTML email design.')+'</p><div class="template-card-actions"><button class="btn btn-light btn-small" data-template-edit="'+escapeHtml(t.id)+'"> '+(builtin?'Duplicate & edit':'Edit HTML')+' </button>'+(isDefault?'':'<button class="btn btn-light btn-small" data-template-default="'+escapeHtml(t.id)+'">Set default</button>')+(builtin?'':'<button class="btn btn-danger btn-small" data-template-delete="'+escapeHtml(t.id)+'">Delete</button>')+'</div></article>';
+  const growthDesign=t.id==='builtin-airvox-growth';
+  const cardLabel=growthDesign?'MARKETING DESIGN':(builtin?'STARTER DESIGN':'CUSTOM DESIGN');
+  const cardDescription=growthDesign
+   ?'A bold campaign-style layout with a dark hero, freight service highlights and a strong AIRVOX contact section.'
+   :(builtin?'The original clean AIRVOX design with the company logo, message, services and contact details.':'Your saved custom HTML email design.');
+  return '<article class="template-card"><div class="template-card-top"><div><div class="template-card-kicker">'+cardLabel+'</div><h3>'+escapeHtml(t.name)+'</h3></div>'+(isDefault?'<span class="template-default">DEFAULT</span>':'')+'</div><p>'+cardDescription+'</p><div class="template-card-actions"><button class="btn btn-light btn-small" data-template-edit="'+escapeHtml(t.id)+'"> '+(builtin?'Duplicate & edit':'Edit HTML')+' </button>'+(isDefault?'':'<button class="btn btn-light btn-small" data-template-default="'+escapeHtml(t.id)+'">Set default</button>')+(builtin?'':'<button class="btn btn-danger btn-small" data-template-delete="'+escapeHtml(t.id)+'">Delete</button>')+'</div></article>';
  }).join('');
  $('#pageContent').innerHTML=
   '<div class="welcome"><div><div class="kicker">DESIGN WORKSPACE</div><h2>Email templates</h2><p>Save multiple designs, build a fresh layout in HTML, and pick a design for every campaign.</p></div><button class="btn btn-primary" id="createEmailTemplate">＋ Create custom template</button></div>'+
