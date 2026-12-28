@@ -10,6 +10,7 @@ let attachmentBudgetBytes = 17 * 1024 * 1024;
 let emailTemplatesCache = [];
 let savedMessagesCache = [];
 let selectedSavedMessageId = '';
+let messageSelectionRange = null;
 let returnToOutreachAfterTemplateSave = false;
 let lastSelectedEmailTemplateId = '';
 
@@ -358,10 +359,25 @@ function setMessageEditorContent(value){
  form.elements.message.value=editor.innerHTML;
  updatePreview();
 }
+function rememberMessageSelection(editor){
+ const selection=window.getSelection();
+ if(selection&&selection.rangeCount&&editor&&editor.contains(selection.anchorNode)&&editor.contains(selection.focusNode)){
+  messageSelectionRange=selection.getRangeAt(0).cloneRange();
+ }
+}
+function restoreMessageSelection(editor){
+ editor.focus();
+ if(!messageSelectionRange)return;
+ try{
+  if(!editor.contains(messageSelectionRange.startContainer)||!editor.contains(messageSelectionRange.endContainer))return;
+  const selection=window.getSelection();selection.removeAllRanges();selection.addRange(messageSelectionRange);
+ }catch(_){}
+}
 function syncMessageEditor(){
  const editor=$('#messageEditor'),form=$('#campaignForm');
  if(!editor||!form)return;
  form.elements.message.value=editor.innerHTML;
+ rememberMessageSelection(editor);
  updatePreview();
 }
 async function reloadSavedMessages(form,selectedId){
@@ -435,6 +451,9 @@ async function showOutreach(){
  form.elements.subject.addEventListener('input',updatePreview);
  const editor=$('#messageEditor');
  editor.addEventListener('input',syncMessageEditor);
+ editor.addEventListener('keyup',()=>rememberMessageSelection(editor));
+ editor.addEventListener('mouseup',()=>rememberMessageSelection(editor));
+ editor.addEventListener('blur',()=>rememberMessageSelection(editor));
  editor.addEventListener('paste',event=>{
   event.preventDefault();
   const text=event.clipboardData?event.clipboardData.getData('text/plain'):'';
@@ -442,21 +461,21 @@ async function showOutreach(){
   syncMessageEditor();
  });
  const formatToolbar=$('#messageFormatToolbar');
- formatToolbar.addEventListener('mousedown',event=>{if(event.target.closest('button'))event.preventDefault();});
+ formatToolbar.addEventListener('mousedown',event=>{rememberMessageSelection(editor);if(event.target.closest('button'))event.preventDefault();});
  formatToolbar.addEventListener('click',event=>{
   const button=event.target.closest('[data-message-command]');if(!button)return;
-  const command=button.dataset.messageCommand;editor.focus();
+  const command=button.dataset.messageCommand;restoreMessageSelection(editor);
   if(command==='createLink'){
    const url=window.prompt('Enter a secure link (https:// or mailto:):','https://');
    if(!url)return;
    if(!/^(https:\/\/|mailto:)/i.test(url.trim())){toast('Use an https:// or mailto: link.');return;}
    document.execCommand(command,false,url.trim());
   }else document.execCommand(command,false,null);
-  syncMessageEditor();
+  syncMessageEditor();saveDraft(form);
  });
- $('#messageBlockStyle').addEventListener('change',event=>{editor.focus();document.execCommand('formatBlock',false,event.target.value);syncMessageEditor();});
- $('#messageFontSize').addEventListener('change',event=>{editor.focus();document.execCommand('fontSize',false,event.target.value);syncMessageEditor();});
- $('#messageTextColor').addEventListener('change',event=>{editor.focus();document.execCommand('foreColor',false,event.target.value);syncMessageEditor();});
+ $('#messageBlockStyle').addEventListener('change',event=>{restoreMessageSelection(editor);document.execCommand('formatBlock',false,event.target.value);syncMessageEditor();saveDraft(form);});
+ $('#messageFontSize').addEventListener('change',event=>{restoreMessageSelection(editor);document.execCommand('fontSize',false,event.target.value);syncMessageEditor();saveDraft(form);});
+ $('#messageTextColor').addEventListener('change',event=>{restoreMessageSelection(editor);document.execCommand('foreColor',false,event.target.value);syncMessageEditor();saveDraft(form);});
  $('#savedMessageSelect').addEventListener('change',function(){
   const value=this.value,previous=selectedSavedMessageId;
   if(value==='__new_message__'){
@@ -507,7 +526,7 @@ async function showOutreach(){
   };
   if(!templates[e.target.value])return;
   if(editor.innerText.trim()&&!window.confirm('Replace the current message with this quick text?')){e.target.value='';return;}
-  setMessageEditorContent(templates[e.target.value]);e.target.value='';saveDraft(form);
+  setMessageEditorContent(templates[e.target.value]);selectedSavedMessageId='';form.elements.savedMessageId.value='';$('#savedMessageSelect').value='';$('#deleteSavedMessage').disabled=true;$('#saveMessageButton').textContent='Save message';e.target.value='';saveDraft(form);
  });
  form.addEventListener('submit',submitCampaign);
  form.addEventListener('reset',()=>window.setTimeout(()=>{clearDraft();editor.innerHTML='';selectedSavedMessageId='';if($('#savedMessageSelect'))$('#savedMessageSelect').value='';if($('#deleteSavedMessage'))$('#deleteSavedMessage').disabled=true;if($('#saveMessageButton'))$('#saveMessageButton').textContent='Save message';syncMessageEditor();updateRecipients();updatePreview();},0));
