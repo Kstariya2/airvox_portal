@@ -254,17 +254,17 @@ function sizeLabel(bytes){return bytes<1024?bytes+' B':bytes<1048576?(bytes/1024
 function renderAttachments(){
  const host=$('#attachmentList');if(!host)return;
  host.innerHTML=selectedAttachments.map((f,i)=>'<div class="attachment-chip"><span>📎</span><b>'+escapeHtml(f.name)+'</b><small>'+sizeLabel(f.size)+'</small><button type="button" data-remove-file="'+i+'">×</button></div>').join('');
- const total=selectedAttachments.reduce((s,f)=>s+f.size,0),available=Math.max(0,attachmentBudgetBytes-automaticProfileSize);
+ const total=selectedAttachments.reduce((s,f)=>s+f.size,0),available=attachmentBudgetBytes;
  $('#attachmentHint').textContent=selectedAttachments.length+' / 4 optional files · '+sizeLabel(total)+' / '+sizeLabel(available)+' available';
 }
 function addAttachments(files){
  const allowedExtensions=['pdf','png','jpg','jpeg','doc','docx','xls','xlsx','csv','txt'];
  for(const f of files){
   const ext=String(f.name||'').toLowerCase().split('.').pop();
-  const sum=selectedAttachments.reduce((s,x)=>s+x.size,0),available=Math.max(0,attachmentBudgetBytes-automaticProfileSize);
+  const sum=selectedAttachments.reduce((s,x)=>s+x.size,0),available=attachmentBudgetBytes;
   if(!allowedExtensions.includes(ext)){toast('Unsupported file type. Use PDF, images, Word, Excel, CSV or TXT.');continue;}
   if(f.size>10*1024*1024){toast(f.name+' is over 10 MB.');continue;}
-  if(selectedAttachments.length>=4||sum+f.size>available){toast('The Airvox Logistics profile is included automatically. Available combined limit: '+sizeLabel(available)+'.');break;}
+  if(selectedAttachments.length>=4||sum+f.size>available){toast('The company profile is linked separately. Optional attachment limit: '+sizeLabel(available)+'.');break;}
   selectedAttachments.push(f);
  }
  renderAttachments();
@@ -421,7 +421,7 @@ async function showOutreach(){
  const messageData=await api('/saved-messages');
  savedMessagesCache=messageData.messages||[];
  selectedSavedMessageId='';
- automaticProfileSize=Number(profile&&profile.size_bytes||0);
+ automaticProfileSize=0;
  attachmentBudgetBytes=Number(brandData.attachmentBudgetBytes||17*1024*1024);
  $('#pageContent').innerHTML=
  '<div class="welcome compose-welcome"><div><div class="kicker">EMAIL WORKSPACE / COMPOSE</div><h2>Write once. Send individually.</h2><p>Gmail-style composition with private delivery, saved drafts and real file attachments.</p></div><div class="draft-indicator"><i></i><span id="draftStatus">Draft ready</span></div></div>'+
@@ -740,7 +740,7 @@ async function showSettings() {
   const data = await api('/settings');
   const brandData = await api('/brand-assets');
   const profile = brandData.profile || null;
-  automaticProfileSize = Number(profile && profile.size_bytes || 0);
+  automaticProfileSize = 0;
   attachmentBudgetBytes = Number(brandData.attachmentBudgetBytes || 17 * 1024 * 1024);
   const s = data.settings || {};
   const provider = s.provider === 'zoho' ? 'zoho' : 'gmail';
@@ -779,7 +779,7 @@ async function showSettings() {
     (profile ? '<div class="settings-line"><span>Stored file</span><b>Airvox-Logistics-Company-Profile.pdf · ' + sizeLabel(profile.size_bytes) + '</b></div><div class="settings-line"><span>Uploaded</span><b>' + escapeHtml(new Date(profile.created_at).toLocaleString()) + '</b></div>' : '<div class="inline-note">Upload the company profile once. It will be linked automatically in every individual recipient email.</div>') +
     '<form id="brandAssetForm"><div class="form-grid"><div class="field full"><label>Company profile PDF<input name="profile" type="file" accept=".pdf,application/pdf" required></label></div></div>' +
     '<div class="form-actions"><button class="btn btn-primary" type="submit">' + (profile ? 'Replace company profile' : 'Upload company profile') + ' ↗</button>' + (profile ? '<button class="btn btn-light" type="button" id="removeBrandProfile">Remove profile</button>' : '') + '</div>' +
-    '<div class="inline-note">PDF only · max 12 MB. Stored privately in D1 chunks. Available extra-file size is adjusted to Gmail or Zoho encoding limits.</div></form></section>');
+    '<div class="inline-note">PDF only · max 12 MB. Stored in D1 and shared through an HTTPS link in campaign emails. Optional attachments remain provider-limited.</div></form></section>');
   const form = $('#settingsForm');
   form.addEventListener('submit', saveSettings);
   form.elements.provider.addEventListener('change', syncMailProviderUI);
