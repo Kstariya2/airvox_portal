@@ -251,16 +251,18 @@ function renderAttachments(){
  $('#attachmentHint').textContent=selectedAttachments.length+' / 4 optional files · '+sizeLabel(total)+' / '+sizeLabel(available)+' available';
 }
 function addAttachments(files){
- const valid=/\\.(pdf|png|jpe?g|docx?|xlsx?|csv|txt)$/i;
+ const allowedExtensions=['pdf','png','jpg','jpeg','doc','docx','xls','xlsx','csv','txt'];
  for(const f of files){
+  const ext=String(f.name||'').toLowerCase().split('.').pop();
   const sum=selectedAttachments.reduce((s,x)=>s+x.size,0),available=Math.max(0,attachmentBudgetBytes-automaticProfileSize);
-  if(!valid.test(f.name)){toast('Unsupported file type. Use PDF, images, Word, Excel, CSV or TXT.');continue;}
+  if(!allowedExtensions.includes(ext)){toast('Unsupported file type. Use PDF, images, Word, Excel, CSV or TXT.');continue;}
   if(f.size>10*1024*1024){toast(f.name+' is over 10 MB.');continue;}
   if(selectedAttachments.length>=4||sum+f.size>available){toast('The AIRVOX profile is included automatically. Available combined limit: '+sizeLabel(available)+'.');break;}
   selectedAttachments.push(f);
  }
  renderAttachments();
 }
+
 function saveDraft(form){
  if(!form||!currentUser)return;
  const keys=['name','recipients','subject','message','ctaLabel','ctaUrl','attachmentUrl'],data={};
@@ -352,7 +354,9 @@ function updatePreview(){
  const form=$('#campaignForm');if(!form)return;
  const subject=form.elements.subject.value.trim(),message=form.elements.message.value.trim(),preview=$('#messagePreview');
  if(!preview)return;
- preview.innerHTML='<div class="email-preview-head"><div class="email-preview-brand"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt="AIRVOX Logistics"><span>GLOBAL FREIGHT NETWORK</span></div><div class="email-preview-flight"><div><small>MOVE BUSINESS FORWARD</small><b>Your cargo.<br><em>Our priority.</em></b><span>Air · Ocean · Land · Supply chain</span></div><strong>&#9992;</strong></div></div><h4>'+escapeHtml(subject||'Your subject will appear here')+'</h4><div class="email-preview-body">'+(message?escapeHtml(message).replace(/\r?\n/g,'<br>'):'Your message preview will appear here.')+'</div><div class="email-preview-services">AIR FREIGHT · OCEAN FREIGHT · LAND TRANSPORT · CUSTOMS · WAREHOUSING</div><div class="email-preview-files">📎 AIRVOX-Company-Profile.pdf'+(selectedAttachments.length?' · '+selectedAttachments.map(f=>escapeHtml(f.name)).join(' · '):'')+'</div><div class="email-preview-sign">Kind regards,<br><b>AIRVOX Logistics Team</b><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></div><footer>Unsubscribe link included automatically</footer>';
+ const cleanMessage=escapeHtml(message.replaceAll(String.fromCharCode(13),''));
+ const body=message?cleanMessage.split(String.fromCharCode(10)).join('<br>'):'Your message preview will appear here.';
+ preview.innerHTML='<div class="email-preview-head"><div class="email-preview-brand"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt="AIRVOX Logistics"><span>GLOBAL FREIGHT NETWORK</span></div><div class="email-preview-flight"><div><small>MOVE BUSINESS FORWARD</small><b>Your cargo.<br><em>Our priority.</em></b><span>Air · Ocean · Land · Supply chain</span></div><strong>&#9992;</strong></div></div><h4>'+escapeHtml(subject||'Your subject will appear here')+'</h4><div class="email-preview-body">'+body+'</div><div class="email-preview-services">AIR FREIGHT · OCEAN FREIGHT · LAND TRANSPORT · CUSTOMS · WAREHOUSING</div><div class="email-preview-files">📎 AIRVOX-Company-Profile.pdf'+(selectedAttachments.length?' · '+selectedAttachments.map(f=>escapeHtml(f.name)).join(' · '):'')+'</div><div class="email-preview-sign">Kind regards,<br><b>AIRVOX Logistics Team</b><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></div><footer>Unsubscribe link included automatically</footer>';
 }
 
 async function submitCampaign(event){
