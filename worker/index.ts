@@ -360,7 +360,7 @@ const DEFAULT_EMAIL_TEMPLATE_GROWTH_HTML = `<!doctype html>
 
 
 function sanitizeEmailMessageHtml(value:string):string {
- let html=String(value||'').slice(0,20000);
+ let html=String(value||'').slice(0,50000);
  html=html.replace(/<!--([\s\S]*?)-->/g,'');
  html=html.replace(/<\s*(script|style|iframe|object|embed|form|input|button|video|audio|svg|math)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,'');
  html=html.replace(/<\s*(script|style|iframe|object|embed|form|input|button|video|audio|svg|math)\b[^>]*\/?>/gi,'');
@@ -408,7 +408,7 @@ function sanitizeEmailMessageHtml(value:string):string {
  return html.trim();
 }
 function normalizeEmailMessageHtml(value:string):string {
- const raw=String(value||'').trim().slice(0,20000);
+ const raw=String(value||'').trim().slice(0,50000);
  const hasMarkup=/<\/?[a-z][a-z0-9:-]*(?:\s[^>]*)?>/i.test(raw);
  const source=hasMarkup?raw:escapeHtml(stripAirvoxSignoff(raw)).replace(/\r?\n/g,'<br>');
  return sanitizeEmailMessageHtml(source);
@@ -730,7 +730,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const raw=String(input.contentHtml||'');
     const content=normalizeEmailMessageHtml(raw);
     if(name.length<2)return fail('Give this saved message a name of at least 2 characters.');
-    if(raw.length>20000||!messageHtmlToPlainText(content))return fail('Write a message before saving it (maximum 20,000 characters).');
+    if(raw.length>50000||!messageHtmlToPlainText(content)||messageHtmlToPlainText(content).length>12000)return fail('Write a message before saving it (maximum 12,000 text characters).');
     const messageId=id(),stamp=now();
     try{
       await env.DB.prepare('INSERT INTO saved_messages(id,user_id,name,content_html,created_at,updated_at) VALUES(?,?,?,?,?,?)').bind(messageId,user.id,name,content,stamp,stamp).run();
@@ -926,7 +926,7 @@ async function api(request: Request, env: Env): Promise<Response> {
    }
    const name=String(input.name||'New campaign').trim().slice(0,100),subject=String(input.subject||'').trim(),rawMessage=String(input.message||'').trim();
    const message=normalizeEmailMessageHtml(rawMessage),plainMessage=messageHtmlToPlainText(message);
-   if(!subject||subject.length>180||!plainMessage||rawMessage.length>20000)return fail('Add a subject and message (maximum 20,000 characters).');
+   if(!subject||subject.length>180||!plainMessage||plainMessage.length>12000||rawMessage.length>50000)return fail('Add a subject and message (maximum 12,000 text characters).');
    const selectedTemplate=await env.DB.prepare('SELECT id,name,html FROM email_templates WHERE id=?').bind(input.templateId).first<any>();
    if(!selectedTemplate)return fail('The selected email design no longer exists. Refresh the template list and choose another.',409);
    let selectedTemplateHtml='';try{selectedTemplateHtml=validateEmailTemplate(String(selectedTemplate.html||''));}catch(error){return fail(error instanceof Error?error.message:'The selected email template is invalid.',409);}
