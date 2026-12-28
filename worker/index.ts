@@ -444,7 +444,7 @@ const OPEN_PIXEL = Uint8Array.from([71,73,70,56,57,97,1,0,1,0,128,0,0,0,0,0,255,
 async function trackOpen(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
-  const match = url.pathname.match(/^\\/open\\/([0-9a-f-]{36})$/i);
+  const match = url.pathname.match(/^\/open\/([0-9a-f-]{36})$/i);
   if (!match || !env.UNSUBSCRIBE_SECRET) return new Response(null, { status: 404 });
   const recipientId = match[1];
   const signature = url.searchParams.get('sig') || '';
