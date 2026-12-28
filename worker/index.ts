@@ -445,14 +445,14 @@ function validateEmailTemplate(value:string):string {
  if(html.length<300)throw new Error('The email template is too short. Add your HTML layout and styles.');
  return html;
 }
-function compileEmailTemplate(templateHtml:string,bodyText:string,ctaLabel:string|null,ctaUrl:string|null,attachmentUrl:string|null,unsubscribeUrl:string,trackingUrl:string,attachmentNames:string[],logoSrc:string,subject:string):string {
+function compileEmailTemplate(templateHtml:string,bodyText:string,ctaLabel:string|null,ctaUrl:string|null,attachmentUrl:string|null,unsubscribeUrl:string,trackingUrl:string,attachmentNames:string[],logoSrc:string,subject:string,companyProfileUrl:string):string {
  const bodyHtml=normalizeEmailMessageHtml(bodyText);
  const cta=ctaLabel&&ctaUrl?'<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td bgcolor="#f26722" style="border-radius:6px"><a href="'+escapeHtml(ctaUrl)+'" style="display:inline-block;padding:13px 21px;color:#ffffff;font-size:13px;font-weight:bold;text-decoration:none">'+escapeHtml(ctaLabel)+' &nbsp;&#8594;</a></td></tr></table>':'';
  const attachmentLink=attachmentUrl?'<p><a href="'+escapeHtml(attachmentUrl)+'" style="color:#f26722;font-weight:bold;text-decoration:none">View online document &#8599;</a></p>':'';
- const attachmentHtml=attachmentNames.length?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f4f6f8;border:1px solid #e4e8ed;border-radius:7px"><tr><td style="padding:13px 15px"><div style="color:#10233e;font-size:13px;font-weight:bold">Company Profile Attached</div><div style="margin-top:5px;color:#68778b;font-size:11px;line-height:1.5">Explore our services, network and capabilities in detail.</div><div style="margin-top:7px;color:#68778b;font-size:10px">'+attachmentNames.map(x=>'&#8226; '+escapeHtml(x)).join('<br>')+'</div></td></tr></table>':'';
+ const profileCard='<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f4f6f8;border:1px solid #e4e8ed;border-radius:7px"><tr><td style="padding:13px 15px"><div style="color:#10233e;font-size:13px;font-weight:bold">Airvox Logistics Company Profile</div><div style="margin-top:5px;color:#68778b;font-size:11px;line-height:1.5">Explore our services, network and capabilities in detail.</div><div style="margin-top:10px"><a href="'+escapeHtml(companyProfileUrl)+'" style="color:#f26722;font-size:12px;font-weight:bold;text-decoration:none">View company profile &#8599;</a></div>'+(attachmentNames.length?'<div style="margin-top:9px;color:#68778b;font-size:10px">'+attachmentNames.map(x=>'&#8226; '+escapeHtml(x)).join('<br>')+'</div>':'')+'</td></tr></table>';
  const unsubscribe='<a href="'+escapeHtml(unsubscribeUrl)+'" style="color:#68778b;text-decoration:underline">Unsubscribe</a>';
  const tracking=trackingUrl?'<img src="'+escapeHtml(trackingUrl)+'" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">':'';
- const replacements:Record<string,string>={'{{subject}}':escapeHtml(subject),'{{body_html}}':bodyHtml,'{{logo_src}}':escapeHtml(logoSrc),'{{cta_html}}':cta,'{{attachment_url_html}}':attachmentLink,'{{attachments_html}}':attachmentHtml,'{{unsubscribe_html}}':unsubscribe,'{{tracking_pixel}}':tracking};
+ const replacements:Record<string,string>={'{{subject}}':escapeHtml(subject),'{{body_html}}':bodyHtml,'{{logo_src}}':escapeHtml(logoSrc),'{{cta_html}}':cta,'{{attachment_url_html}}':attachmentLink,'{{attachments_html}}':profileCard,'{{unsubscribe_html}}':unsubscribe,'{{tracking_pixel}}':tracking};
  let html=String(templateHtml||'').replace(/\{\{(subject|body_html|logo_src|cta_html|attachment_url_html|attachments_html|unsubscribe_html|tracking_pixel)\}\}/g,token=>replacements[token]??'');
  if(!String(templateHtml||'').includes('{{unsubscribe_html}}'))html+=unsubscribe;
  if(!String(templateHtml||'').includes('{{tracking_pixel}}'))html+=tracking;
@@ -534,7 +534,6 @@ async function testSmtp(config: MailConfig, password: string) {
 async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,recipientId:string){
  const attachments=await loadCampaignFiles(env,campaign.id),profile=await loadBrandProfile(env);
  if(!profile)throw new Error('The Airvox Logistics company-profile PDF is missing. Upload it in Email Settings.');
- attachments.push(profile);
  const total=attachments.reduce((sum:number,item:any)=>sum+Number(item.size_bytes||item.data?.byteLength||0),0);
  if(total>attachmentBudget(config.provider))throw new Error('Attachments exceed the safe size for this email provider. Reduce the files and retry.');
  const logo=await loadAirvoxLogo(),logoSrc=logo?'cid:airvox-logo':AIRVOX_LOGO_URL;
@@ -546,9 +545,10 @@ async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,r
  const trackingSig=campaign.track_opens?await hmac('open:'+recipientId,env.UNSUBSCRIBE_SECRET||''):'';
  const trackingUrl=trackingSig?baseUrl+'/open/'+encodeURIComponent(recipientId)+'?sig='+trackingSig:'';
  const names=attachments.map((item:any)=>item.filename);
- const plain=stripAirvoxSignoff(messageHtmlToPlainText(String(campaign.body)))+(campaign.attachment_url?'\n\nOnline document: '+campaign.attachment_url:'')+'\n\nAttachments: '+names.join(', ')+'\n\nAirvox Logistics\n+91 8700938034\nairvoxlogistics@gmail.com\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: '+unsubscribeUrl;
+ const companyProfileUrl=baseUrl+'/company-profile';
+ const plain=stripAirvoxSignoff(messageHtmlToPlainText(String(campaign.body)))+(campaign.attachment_url?'\n\nOnline document: '+campaign.attachment_url:'')+'\n\nCompany profile: '+companyProfileUrl+(names.length?'\n\nAdditional attachments: '+names.join(', '):'')+'\n\nAirvox Logistics\n+91 8700938034\nairvoxlogistics@gmail.com\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: '+unsubscribeUrl;
  const template=validateEmailTemplate(String(campaign.email_template_html||DEFAULT_EMAIL_TEMPLATE_HTML));
- const html=compileEmailTemplate(template,campaign.body,campaign.cta_label,campaign.cta_url,campaign.attachment_url,unsubscribeUrl,trackingUrl,names,logoSrc,subject);
+ const html=compileEmailTemplate(template,campaign.body,campaign.cta_label,campaign.cta_url,campaign.attachment_url,unsubscribeUrl,trackingUrl,names,logoSrc,subject,companyProfileUrl);
  const mixed='airvox_mixed_'+crypto.randomUUID().replace(/-/g,''),related='airvox_related_'+crypto.randomUUID().replace(/-/g,''),alt='airvox_alt_'+crypto.randomUUID().replace(/-/g,'');
  const lines=['From: '+encodeHeader(senderName)+' <'+config.sender_address+'>','To: '+recipient,'Subject: '+encodeHeader(subject),'List-Unsubscribe: <'+unsubscribeUrl+'>','List-Unsubscribe-Post: List-Unsubscribe=One-Click','MIME-Version: 1.0','Content-Type: multipart/mixed; boundary="'+mixed+'"','',
  '--'+mixed,'Content-Type: multipart/related; boundary="'+related+'"','',
@@ -978,7 +978,7 @@ async function api(request: Request, env: Env): Promise<Response> {
    if(!profileMeta)return fail('Upload the Airvox Logistics company-profile PDF in Email Settings before sending campaigns.',409);
    const mailForBudget=await settingsRow(env),rawBudget=attachmentBudget(mailForBudget?.provider||'gmail');
    const customBytes=files.reduce((sum,f)=>sum+f.size,0);
-   if(customBytes+Number(profileMeta.size_bytes||0)>rawBudget)return fail('The permanent profile is always attached. Keep all files within '+Math.floor(rawBudget/1048576)+' MB total for this email provider.');
+   if(customBytes>rawBudget)return fail('Keep optional attachments within '+Math.floor(rawBudget/1048576)+' MB total for this email provider. The company profile will be linked securely in the email instead of attached.');
    const upload:Array<{id:string;filename:string;contentType:string;size:number;data:Uint8Array}>=[];
    for(const file of files){
     if(file.size>MAX_SINGLE_ATTACHMENT_BYTES)return fail(safeAttachmentName(file.name)+' is larger than 10 MB.');
@@ -1083,6 +1083,21 @@ async function unsubscribe(request: Request, env: Env) {
 }
 
 
+async function companyProfile(request: Request, env: Env): Promise<Response> {
+ if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed.', { status: 405, headers: { Allow: 'GET, HEAD' } });
+ const profile = await loadBrandProfile(env);
+ if (!profile) return new Response('Company profile not found.', { status: 404 });
+ return new Response(request.method === 'HEAD' ? null : profile.data, {
+  headers: {
+   'content-type': 'application/pdf',
+   'content-length': String(profile.size_bytes),
+   'content-disposition': 'inline; filename="Airvox-Logistics-Company-Profile.pdf"',
+   'cache-control': 'public, max-age=3600',
+   'x-content-type-options': 'nosniff'
+  }
+ });
+}
+
 const OPEN_PIXEL = Uint8Array.from([71,73,70,56,57,97,1,0,1,0,128,0,0,0,0,0,255,255,255,33,249,4,1,0,0,0,0,44,0,0,0,0,1,0,1,0,0,2,2,68,1,0,59]);
 async function trackOpen(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
@@ -1161,6 +1176,7 @@ export default {
     const url = new URL(request.url);
     let response: Response;
     if (url.pathname === '/' || url.pathname === '/index.html') response = Response.redirect(new URL('/portal.html', url).toString(), 302);
+    else if (url.pathname === '/company-profile') response = await companyProfile(request, env);
     else if (url.pathname.startsWith('/api/')) response = await api(request, env);
     else if (url.pathname.startsWith('/open/')) response = await trackOpen(request, env);
     else if (url.pathname === '/unsubscribe') response = await unsubscribe(request, env);
