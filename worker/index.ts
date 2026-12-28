@@ -170,6 +170,46 @@ function stripAirvoxSignoff(value:string){
  return lines.join(newline).trim();
 }
 
+
+function sanitizeEmailTemplateHtml(value:string):string {
+ let html=String(value||'').slice(0,50000);
+ html=html.replace(/<\\s*(script|iframe|object|embed|form|input|button|video|audio)\\b[^>]*>[\\s\\S]*?<\\s*\\/\\s*\\1\\s*>/gi,'');
+ html=html.replace(/<\\s*(script|iframe|object|embed|form|input|button|video|audio)\\b[^>]*\\/?>/gi,'');
+ html=html.replace(/\\s+on[a-z]+\\s*=\\s*("([^"]*)"|'([^']*)'|[^\\s>]+)/gi,'');
+ html=html.replace(/(href|src)\\s*=\\s*(["'])\\s*(?:javascript|data):[\\s\\S]*?\\2/gi,'$1="#"');
+ html=html.replace(/@import[\\s\\S]*?;/gi,'');
+ return html;
+}
+function validateEmailTemplate(value:string):string {
+ const html=sanitizeEmailTemplateHtml(value);
+ if(!/<html[\\s>]/i.test(html))throw new Error('Use a complete HTML email document starting with <html>.');
+ if(!html.includes('{{body_html}}'))throw new Error('Your template must include the {{body_html}} placeholder so the campaign message appears.');
+ if(!html.includes('{{unsubscribe_html}}'))throw new Error('Your template must include {{unsubscribe_html}} so recipients can unsubscribe.');
+ if(html.length<300)throw new Error('The email template is too short. Add your HTML layout and styles.');
+ return html;
+}
+function compileEmailTemplate(templateHtml:string,bodyText:string,ctaLabel:string|null,ctaUrl:string|null,attachmentUrl:string|null,unsubscribeUrl:string,trackingUrl:string,attachmentNames:string[],logoSrc:string,subject:string):string {
+ const bodyHtml=escapeHtml(stripAirvoxSignoff(bodyText)).replace(/\\r?\\n/g,'<br>');
+ const cta=ctaLabel&&ctaUrl?'<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td bgcolor="#f26722" style="border-radius:6px"><a href="'+escapeHtml(ctaUrl)+'" style="display:inline-block;padding:13px 21px;color:#ffffff;font-size:13px;font-weight:bold;text-decoration:none">'+escapeHtml(ctaLabel)+' &nbsp;&#8594;</a></td></tr></table>':'';
+ const attachmentLink=attachmentUrl?'<p><a href="'+escapeHtml(attachmentUrl)+'" style="color:#f26722;font-weight:bold;text-decoration:none">View online document &#8599;</a></p>':'';
+ const attachmentHtml=attachmentNames.length?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f4f6f8;border:1px solid #e4e8ed;border-radius:7px"><tr><td style="padding:13px 15px"><div style="color:#10233e;font-size:13px;font-weight:bold">Company Profile Attached</div><div style="margin-top:5px;color:#68778b;font-size:11px;line-height:1.5">Explore our services, network and capabilities in detail.</div><div style="margin-top:7px;color:#68778b;font-size:10px">'+attachmentNames.map(x=>'&#8226; '+escapeHtml(x)).join('<br>')+'</div></td></tr></table>':'';
+ const unsubscribe='<a href="'+escapeHtml(unsubscribeUrl)+'" style="color:#68778b;text-decoration:underline">Unsubscribe</a>';
+ const tracking=trackingUrl?'<img src="'+escapeHtml(trackingUrl)+'" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">':'';
+ const replacements:Record<string,string>={
+  '{{subject}}':escapeHtml(subject),
+  '{{body_html}}':bodyHtml,
+  '{{logo_src}}':escapeHtml(logoSrc),
+  '{{cta_html}}':cta,
+  '{{attachment_url_html}}':attachmentLink,
+  '{{attachments_html}}':attachmentHtml,
+  '{{unsubscribe_html}}':unsubscribe,
+  '{{tracking_pixel}}':tracking
+ };
+ let html=String(templateHtml||'').replace(/\\{\\{(subject|body_html|logo_src|cta_html|attachment_url_html|attachments_html|unsubscribe_html|tracking_pixel)\\}\\}/g,(token)=>replacements[token]??'');
+ if(!String(templateHtml||'').includes('{{unsubscribe_html}}'))html+=unsubscribe;
+ if(!String(templateHtml||'').includes('{{tracking_pixel}}'))html+=tracking;
+ return html;
+}
 function getHost(host: string) {
   const allowed = ['smtp.gmail.com', 'smtp.zoho.com', 'smtp.zoho.in', 'smtp.zoho.eu', 'smtppro.zoho.com', 'smtppro.zoho.in', 'smtppro.zoho.eu'];
   if (!allowed.includes(host)) throw new Error('Unsupported SMTP host. Choose Gmail or Zoho from Settings.');
@@ -234,27 +274,6 @@ async function testSmtp(config: MailConfig, password: string) {
   try { await smtpCommand(conn, 'NOOP', [250]); }
   finally { await smtpClose(conn); }
 }
-function htmlForEmail(bodyText:string,ctaLabel:string|null,ctaUrl:string|null,attachmentUrl:string|null,unsubscribeUrl:string,trackingPixelUrl='',attachmentNames:string[]=[],logoSrc='https://airvoxlogistics.co.in/assets/logo_hq.png'){
- const text=escapeHtml(stripAirvoxSignoff(bodyText)).replace(/\r?\n/g,'<br>');
- const cta=ctaLabel&&ctaUrl?'<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:24px 0"><tr><td bgcolor="#f26742" style="border-radius:7px"><a href="'+escapeHtml(ctaUrl)+'" style="display:inline-block;padding:13px 21px;color:#fff;text-decoration:none;font-size:13px;font-weight:bold">'+escapeHtml(ctaLabel)+' &nbsp;&#8599;</a></td></tr></table>':'';
- const doc=attachmentUrl?'<p><a href="'+escapeHtml(attachmentUrl)+'" style="color:#e85e32;font-weight:bold;text-decoration:none">View online catalogue &#8599;</a></p>':'';
- const files=attachmentNames.length?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:20px 0;background:#f4f7fa;border:1px solid #e2e9ef"><tr><td style="padding:12px 15px;color:#102b43;font-size:11px;font-weight:bold">DOCUMENTS INCLUDED</td></tr><tr><td style="padding:0 15px 13px;color:#556b7b;font-size:11px;line-height:1.8">'+attachmentNames.map(n=>'&#8226; '+escapeHtml(n)).join('<br>')+'</td></tr></table>':'';
- const tracking=trackingPixelUrl?'<p style="margin:9px 0 0;color:#9aa7b2;font-size:9px">Optional open analytics is enabled. Image loading may register an open; privacy settings can affect accuracy.</p>':'';
- const pixel=trackingPixelUrl?'<img src="'+escapeHtml(trackingPixelUrl)+'" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">':'';
- const services=['AIR FREIGHT','OCEAN FREIGHT','LAND TRANSPORT','CUSTOMS','WAREHOUSING'].map(x=>'<span style="display:inline-block;margin:3px 4px 3px 0;padding:6px 8px;background:#edf3f7;color:#17334a;font-size:8px;font-weight:bold">'+x+'</span>').join('');
- return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:0;background:#eef2f5;font-family:Arial,Helvetica,sans-serif;color:#24394d">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#eef2f5" style="padding:22px 9px;background:#eef2f5"><tr><td align="center">
-<table role="presentation" width="640" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:640px;background:#fff;border-collapse:separate;border-spacing:0;border-radius:13px;overflow:hidden">
-<tr><td height="6" bgcolor="#f26742" style="height:6px;background:#f26742;font-size:0">&nbsp;</td></tr>
-<tr><td bgcolor="#081d31" style="padding:18px 25px;background:#081d31"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td width="145"><img src="${escapeHtml(logoSrc)}" alt="AIRVOX Logistics" width="132" style="display:block;width:132px;max-width:100%;height:auto;border:0;background:#fff;border-radius:5px"></td><td align="right"><div style="color:#ff9a78;font-size:9px;font-weight:bold;letter-spacing:1.4px">LOGISTICS · GLOBAL FREIGHT NETWORK</div><div style="margin-top:7px;color:#a8bdcc;font-size:9px">INDIA &nbsp;|&nbsp; WORLDWIDE</div></td></tr></table></td></tr>
-<tr><td bgcolor="#0c2943" style="padding:24px 26px 20px;background:#0c2943"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td><div style="color:#ff9a78;font-size:9px;font-weight:bold;letter-spacing:2px">MOVE BUSINESS FORWARD</div><div style="margin-top:8px;color:#fff;font-size:28px;line-height:1.14;font-weight:bold">Your cargo.<br><span style="color:#ff8a5f">Our priority.</span></div><div style="margin-top:10px;color:#c2d0da;font-size:12px;line-height:1.6">Reliable freight and supply-chain solutions, built around your business.</div></td><td width="92" align="right"><div style="color:#ff7a49;font-size:50px;line-height:1">&#9992;</div><div style="margin-top:8px;color:#88a0b2;font-size:8px;font-weight:bold">AIR · SEA · LAND</div></td></tr></table><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:22px"><tr><td style="border-top:2px dashed #f26742;font-size:0">&nbsp;</td><td width="22" align="right" style="color:#ff8a5f;font-size:16px">&#10148;</td></tr></table></td></tr>
-<tr><td style="padding:26px 26px 8px;color:#33495d;font-size:14px;line-height:1.8">${text||'Hello,'}${cta}${doc}
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:23px"><tr><td style="padding-top:16px;border-top:1px solid #e8edf1"><div style="color:#102b43;font-size:10px;font-weight:bold">A CONNECTED LOGISTICS PARTNER</div><div style="margin-top:8px">${services}</div></td></tr></table>
-${files}
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:23px"><tr><td style="padding-top:16px;border-top:1px solid #e8edf1;color:#576d7e;font-size:12px;line-height:1.8">Kind regards,<br><b style="color:#102b43;font-size:14px">AIRVOX Logistics Team</b><br><a href="https://airvoxlogistics.co.in" style="color:#e85e32;text-decoration:none;font-weight:bold">airvoxlogistics.co.in</a><br><span style="color:#82919c;font-size:10px">+91 93110 60756 &nbsp;·&nbsp; New Delhi, India</span></td></tr></table></td></tr>
-<tr><td bgcolor="#081d31" style="padding:17px 25px;background:#081d31;color:#aabac7;font-size:10px;line-height:1.7"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td>AIRVOX LOGISTICS<br><span style="color:#728da2">Freight forwarding · Supply-chain solutions</span></td><td align="right"><a href="${escapeHtml(unsubscribeUrl)}" style="color:#ff9a78;text-decoration:underline">Unsubscribe</a></td></tr></table>${tracking}</td></tr></table></td></tr></table>${pixel}</body></html>`;
-}
-
 async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,recipientId:string){
  const attachments=await loadCampaignFiles(env,campaign.id),profile=await loadBrandProfile(env);
  if(!profile)throw new Error('The AIRVOX company-profile PDF is missing. Upload it in Email Settings.');
@@ -270,8 +289,9 @@ async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,r
  const trackingSig=campaign.track_opens?await hmac('open:'+recipientId,env.UNSUBSCRIBE_SECRET||''):'';
  const trackingUrl=trackingSig?baseUrl+'/open/'+encodeURIComponent(recipientId)+'?sig='+trackingSig:'';
  const names=attachments.map((item:any)=>item.filename);
- const plain=stripAirvoxSignoff(String(campaign.body))+(campaign.attachment_url?'\n\nOnline catalogue: '+campaign.attachment_url:'')+'\n\nDocuments attached: '+names.join(', ')+'\n\nKind regards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in\n+91 93110 60756\n\nUnsubscribe: '+unsubscribeUrl;
- const html=htmlForEmail(campaign.body,campaign.cta_label,campaign.cta_url,campaign.attachment_url,unsubscribeUrl,trackingUrl,names,logoSrc);
+ const plain=stripAirvoxSignoff(String(campaign.body))+(campaign.attachment_url?'\n\nOnline document: '+campaign.attachment_url:'')+'\n\nAttachments: '+names.join(', ')+'\n\nAIRVOX Logistics\n+91 8700938034\nairvoxlogistics@gmail.com\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: '+unsubscribeUrl;
+ const template=validateEmailTemplate(String(campaign.email_template_html||DEFAULT_EMAIL_TEMPLATE_HTML));
+ const html=compileEmailTemplate(template,campaign.body,campaign.cta_label,campaign.cta_url,campaign.attachment_url,unsubscribeUrl,trackingUrl,names,logoSrc,subject);
  const mixed='airvox_mixed_'+crypto.randomUUID().replace(/-/g,''),related='airvox_related_'+crypto.randomUUID().replace(/-/g,''),alt='airvox_alt_'+crypto.randomUUID().replace(/-/g,'');
  const lines=['From: '+encodeHeader(senderName)+' <'+config.sender_address+'>','To: '+recipient,'Subject: '+encodeHeader(subject),'List-Unsubscribe: <'+unsubscribeUrl+'>','List-Unsubscribe-Post: List-Unsubscribe=One-Click','MIME-Version: 1.0','Content-Type: multipart/mixed; boundary="'+mixed+'"','',
  '--'+mixed,'Content-Type: multipart/related; boundary="'+related+'"','',
@@ -451,6 +471,52 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({success:true});
   }
 
+
+  if (path === '/email-templates' && method === 'GET') {
+    await env.DB.prepare("INSERT OR IGNORE INTO email_templates(id,name,html,is_builtin,is_default,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+      .bind('builtin-airvox-minimal','AIRVOX Minimal',DEFAULT_EMAIL_TEMPLATE_HTML,1,1,user.id,now(),now()).run();
+    const rows=await env.DB.prepare('SELECT id,name,html,is_builtin,is_default,created_at,updated_at FROM email_templates ORDER BY is_default DESC,is_builtin DESC,name COLLATE NOCASE ASC').all<any>();
+    return json({templates:rows.results||[]});
+  }
+  if (path === '/email-templates' && method === 'POST') {
+    if(user.role!=='admin')return fail('Only administrators can create email templates.',403);
+    const input=await body<{name:string;html:string;isDefault?:boolean}>(request);
+    const name=String(input.name||'').trim().slice(0,60);
+    if(name.length<2)return fail('Template name must contain at least 2 characters.');
+    let html='';try{html=validateEmailTemplate(String(input.html||''));}catch(error){return fail(error instanceof Error?error.message:'Invalid email template.');}
+    const templateId=id(),stamp=now(),makeDefault=!!input.isDefault;
+    if(makeDefault)await env.DB.prepare('UPDATE email_templates SET is_default=0').run();
+    await env.DB.prepare('INSERT INTO email_templates(id,name,html,is_builtin,is_default,created_by,created_at,updated_at) VALUES(?,?,?,0,?,?,?,?)')
+      .bind(templateId,name,html,makeDefault?1:0,user.id,stamp,stamp).run();
+    return json({success:true,template:{id:templateId,name,html,is_builtin:0,is_default:makeDefault?1:0,created_at:stamp,updated_at:stamp}},201);
+  }
+  const emailTemplateMatch=path.match(/^\\/email-templates\\/([^/]+)$/);
+  if(emailTemplateMatch&&method==='PUT'){
+    if(user.role!=='admin')return fail('Only administrators can edit email templates.',403);
+    const templateId=decodeURIComponent(emailTemplateMatch[1]);
+    const existing=await env.DB.prepare('SELECT id,is_builtin FROM email_templates WHERE id=?').bind(templateId).first<any>();
+    if(!existing)return fail('Email template not found.',404);
+    if(Number(existing.is_builtin)===1)return fail('The starter template is protected. Create a custom copy to edit its design.',409);
+    const input=await body<{name:string;html:string;isDefault?:boolean}>(request);
+    const name=String(input.name||'').trim().slice(0,60);
+    if(name.length<2)return fail('Template name must contain at least 2 characters.');
+    let html='';try{html=validateEmailTemplate(String(input.html||''));}catch(error){return fail(error instanceof Error?error.message:'Invalid email template.');}
+    if(input.isDefault)await env.DB.prepare('UPDATE email_templates SET is_default=0').run();
+    await env.DB.prepare('UPDATE email_templates SET name=?,html=?,is_default=CASE WHEN ?=1 THEN 1 ELSE is_default END,updated_at=? WHERE id=?')
+      .bind(name,html,input.isDefault?1:0,now(),templateId).run();
+    return json({success:true});
+  }
+  if(emailTemplateMatch&&method==='DELETE'){
+    if(user.role!=='admin')return fail('Only administrators can delete email templates.',403);
+    const templateId=decodeURIComponent(emailTemplateMatch[1]);
+    const existing=await env.DB.prepare('SELECT id,is_builtin,is_default FROM email_templates WHERE id=?').bind(templateId).first<any>();
+    if(!existing)return fail('Email template not found.',404);
+    if(Number(existing.is_builtin)===1)return fail('The AIRVOX starter template cannot be deleted.',409);
+    await env.DB.prepare('DELETE FROM email_templates WHERE id=?').bind(templateId).run();
+    if(Number(existing.is_default)===1)await env.DB.prepare("UPDATE email_templates SET is_default=CASE WHEN id='builtin-airvox-minimal' THEN 1 ELSE 0 END").run();
+    return json({success:true});
+  }
+
   if ((path === '/team' || path.startsWith('/team/')) && user.role !== 'admin') {
     return fail('Only administrators can manage team accounts.', 403);
   }
@@ -548,7 +614,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   if(path==='/campaigns'&&method==='POST'){
    const form=await request.formData();let parsed:unknown=[];
    try{parsed=JSON.parse(String(form.get('recipients')||'[]'));}catch{return fail('Recipient list is not valid.');}
-   const input={name:String(form.get('name')||''),subject:String(form.get('subject')||''),message:String(form.get('message')||''),recipients:parsed,ctaLabel:String(form.get('ctaLabel')||''),ctaUrl:String(form.get('ctaUrl')||''),attachmentUrl:String(form.get('attachmentUrl')||''),consentConfirmed:String(form.get('consentConfirmed')||'')==='true',trackOpens:String(form.get('trackOpens')||'')==='true'};
+   const input={name:String(form.get('name')||''),subject:String(form.get('subject')||''),message:String(form.get('message')||''),recipients:parsed,ctaLabel:String(form.get('ctaLabel')||''),ctaUrl:String(form.get('ctaUrl')||''),attachmentUrl:String(form.get('attachmentUrl')||''),templateId:String(form.get('templateId')||'builtin-airvox-minimal'),consentConfirmed:String(form.get('consentConfirmed')||'')==='true',trackOpens:String(form.get('trackOpens')||'')==='true'};
    const files=form.getAll('attachments').filter((x):x is File=>x instanceof File&&x.size>0);
    if(files.length>4)return fail('A campaign can have at most 4 optional attachments.');
    const profileMeta=await env.DB.prepare("SELECT size_bytes FROM brand_assets WHERE asset_type='company_profile_pdf' ORDER BY created_at DESC LIMIT 1").first<any>();
@@ -565,6 +631,10 @@ async function api(request: Request, env: Env): Promise<Response> {
    }
    const name=String(input.name||'New campaign').trim().slice(0,100),subject=String(input.subject||'').trim(),message=String(input.message||'').trim();
    if(!subject||subject.length>180||!message||message.length>12000)return fail('Add a subject and message (maximum 12,000 characters).');
+   const selectedTemplate=await env.DB.prepare('SELECT id,name,html FROM email_templates WHERE id=?').bind(input.templateId).first<any>();
+   if(!selectedTemplate)return fail('The selected email design no longer exists. Refresh the template list and choose another.',409);
+   let selectedTemplateHtml='';try{selectedTemplateHtml=validateEmailTemplate(String(selectedTemplate.html||''));}catch(error){return fail(error instanceof Error?error.message:'The selected email template is invalid.',409);}
+
    if(!input.consentConfirmed)return fail('Confirm that recipients have permission to receive this message.');
    if(!Array.isArray(input.recipients))return fail('Add at least one recipient.');
    const submitted=input.recipients.map(e=>String(e).trim().toLowerCase()).filter(Boolean);
@@ -581,7 +651,7 @@ async function api(request: Request, env: Env): Promise<Response> {
    const campaignId=id(),ctaUrl=input.ctaUrl?String(input.ctaUrl).trim():'',attachmentUrl=input.attachmentUrl?String(input.attachmentUrl).trim():'',createdAt=now();
    if(ctaUrl&&!/^https:\/\//i.test(ctaUrl))return fail('CTA link must start with https://.');
    if(attachmentUrl&&!/^https:\/\//i.test(attachmentUrl))return fail('Document link must start with https://.');
-   await env.DB.prepare('INSERT INTO campaigns(id,name,subject,body,cta_label,cta_url,attachment_url,status,total_recipients,created_by,created_at,consent_confirmed,app_base_url,track_opens) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?)').bind(campaignId,name,subject,message,String(input.ctaLabel||'').slice(0,80)||null,ctaUrl||null,attachmentUrl||null,'queued',allowed.length,user.id,createdAt,url.origin,input.trackOpens?1:0).run();
+   await env.DB.prepare('INSERT INTO campaigns(id,name,subject,body,cta_label,cta_url,attachment_url,status,total_recipients,created_by,created_at,consent_confirmed,app_base_url,track_opens,email_template_id,email_template_name,email_template_html) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)').bind(campaignId,name,subject,message,String(input.ctaLabel||'').slice(0,80)||null,ctaUrl||null,attachmentUrl||null,'queued',allowed.length,user.id,createdAt,url.origin,input.trackOpens?1:0,selectedTemplate.id,selectedTemplate.name,selectedTemplateHtml).run();
    const recipientsSql=allowed.map(email=>env.DB.prepare('INSERT INTO recipients(id,campaign_id,email,status,created_at) VALUES(?,?,?,?,?)').bind(id(),campaignId,email,'pending',createdAt));
    const filesSql=upload.map(f=>env.DB.prepare('INSERT INTO campaign_attachments(id,campaign_id,filename,content_type,size_bytes,data,created_at) VALUES(?,?,?,?,?,?,?)').bind(f.id,campaignId,f.filename,f.contentType,f.size,new Uint8Array(0),createdAt));
    const chunks:any[]=[];
