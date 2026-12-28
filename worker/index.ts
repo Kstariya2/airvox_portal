@@ -120,6 +120,8 @@ function attachmentMimeType(filename:string){return ATTACHMENT_MIME_TYPES[filena
 function blobBytes(value:unknown):Uint8Array{
  if(value instanceof ArrayBuffer)return new Uint8Array(value);
  if(ArrayBuffer.isView(value))return new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+ // D1 converts BLOB values to ordinary JavaScript byte arrays when reading.
+ if(Array.isArray(value)&&value.every((byte)=>Number.isInteger(byte)&&byte>=0&&byte<=255))return Uint8Array.from(value as number[]);
  return new Uint8Array();
 }
 function mimeSafeFilename(value:string){return safeAttachmentName(value).replace(/[^\x20-\x7E]/g,'_').replace(/["\\;]/g,'_');}
