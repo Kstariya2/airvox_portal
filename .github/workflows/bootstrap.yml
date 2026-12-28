@@ -1,0 +1,32 @@
+name: Unpack AIRVOX Portal source
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'SOURCE_READY'
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Expand source bundle
+        run: |
+          set -euo pipefail
+          cat source/part-*.b64 | tr -d '\n' | base64 -d > /tmp/AIRVOX-Business-Portal-Source.zip
+          mkdir -p .airvox-unpack
+          unzip -q /tmp/AIRVOX-Business-Portal-Source.zip -d .airvox-unpack
+          cp -a .airvox-unpack/airvox-business-portal/. .
+          rm -rf .airvox-unpack source SOURCE_READY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'chore: unpack AIRVOX portal source'
+          git push
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
