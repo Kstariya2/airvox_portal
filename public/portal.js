@@ -35,20 +35,29 @@ function renderAuth() {
   $('#appRoot').classList.add('hidden');
   $('#authRoot').classList.remove('hidden');
   $('#authRoot').innerHTML =
-    '<div class="auth-card">' +
-      '<div class="auth-brand"><span class="brand-mark">A</span><span><b>AIRVOX</b><small>BUSINESS PORTAL</small></span></div>' +
-      '<div class="auth-kicker">' + (setup ? 'FIRST-TIME CONFIGURATION' : 'SECURE WORKSPACE') + '</div>' +
-      '<h1>' + (setup ? 'Create your admin account' : 'Welcome back') + '</h1>' +
-      '<p>' + (setup ? 'Create the private administrator account for your AIRVOX workspace. The one-time setup token is separate from your login password.' : 'Sign in to review enquiries, manage outreach and configure your mail sender.') + '</p>' +
-      '<form class="auth-form" id="authForm">' +
-        (setup ? '<label>One-time setup token<input name="setupToken" required autocomplete="off" placeholder="Paste the setup token"></label>' : '') +
-        '<label>Admin email<input name="email" type="email" required autocomplete="username" maxlength="254" placeholder="you@company.com"></label>' +
-        '<label>' + (setup ? 'Create portal password' : 'Portal password') + '<input name="password" type="password" required minlength="' + (setup ? '12' : '1') + '" maxlength="128" autocomplete="' + (setup ? 'new-password' : 'current-password') + '" placeholder="' + (setup ? 'Use at least 12 characters' : 'Enter your password') + '"></label>' +
-        '<button class="auth-submit" type="submit">' + (setup ? 'Create secure workspace' : 'Sign in to AIRVOX') + ' ↗</button>' +
-      '</form>' +
-      '<div id="authMessage" class="auth-error hidden"></div>' +
-      '<div class="auth-help">' + (setup ? 'Keep the setup token private. It can only be used once. Do not use your Google email password as your portal password.' : 'Your session uses a secure, HTTP-only browser cookie. Sign out when you finish using a shared device.') + '</div>' +
-      '<p style="margin:18px 0 0"><a href="/" style="font-size:10px;color:#2a7e9e">← Back to AIRVOX website</a></p>' +
+    '<div class="auth-layout">' +
+      '<aside class="auth-showcase">' +
+        '<div class="showcase-brand"><span class="showcase-logo"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt="AIRVOX Logistics"></span><span><b>AIRVOX LOGISTICS</b><small>GLOBAL FREIGHT NETWORK</small></span></div>' +
+        '<div class="showcase-copy"><span class="showcase-tag">PRIVATE OPERATIONS PLATFORM</span><h2>Move the world.<br>Manage every connection.</h2><p>One secure workspace for shipment enquiries, business outreach and the conversations that keep global trade moving.</p></div>' +
+        '<div class="showcase-route"><span>DEL</span><i></i><span>GLOBAL NETWORK</span><i></i><span>CONNECTED</span></div>' +
+        '<div class="showcase-bottom"><span>01 / SECURE ACCESS</span><span>MOVE BETTER. CONNECT FURTHER.</span></div>' +
+      '</aside>' +
+      '<section class="auth-card">' +
+        '<div class="auth-brand"><span class="auth-brand-logo"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt="AIRVOX logo"></span><span><b>AIRVOX</b><small>BUSINESS PORTAL</small></span></div>' +
+        '<div class="auth-kicker">' + (setup ? 'FIRST-TIME CONFIGURATION' : 'SECURE WORKSPACE') + '</div>' +
+        '<h1>' + (setup ? 'Create your admin account' : 'Welcome back') + '</h1>' +
+        '<p>' + (setup ? 'Set up the private administrator account for your AIRVOX workspace. Your one-time setup token is separate from your portal password.' : 'Sign in to review enquiries, manage outreach and configure your mail sender.') + '</p>' +
+        '<form class="auth-form" id="authForm">' +
+          (setup ? '<label>One-time setup token<input name="setupToken" required autocomplete="off" placeholder="Paste the setup token"></label>' : '') +
+          '<label>Admin email<input name="email" type="email" required autocomplete="username" maxlength="254" placeholder="you@company.com"></label>' +
+          '<label>' + (setup ? 'Create portal password' : 'Portal password') + '<input name="password" type="password" required minlength="' + (setup ? '12' : '1') + '" maxlength="128" autocomplete="' + (setup ? 'new-password' : 'current-password') + '" placeholder="' + (setup ? 'Use at least 12 characters' : 'Enter your password') + '"></label>' +
+          '<button class="auth-submit" type="submit">' + (setup ? 'Create secure workspace' : 'Sign in to AIRVOX') + ' <span>↗</span></button>' +
+        '</form>' +
+        '<div id="authMessage" class="auth-error hidden"></div>' +
+        '<div class="auth-help">' + (setup ? 'Keep the setup token private. It can only be used once. Never enter your normal Google account password here.' : 'Your session uses a secure, HTTP-only browser cookie. Sign out when you finish using a shared device.') + '</div>' +
+        '<a class="auth-back" href="/">← Back to AIRVOX website</a>' +
+        '<div class="auth-card-foot"><span>© ' + new Date().getFullYear() + ' AIRVOX LOGISTICS</span><span>PRIVATE · SECURE · CONNECTED</span></div>' +
+      '</section>' +
     '</div>';
   $('#authForm').addEventListener('submit', async function (event) {
     event.preventDefault();
@@ -66,7 +75,7 @@ function renderAuth() {
     } catch (error) {
       setAuthMessage(error.message);
       button.disabled = false;
-      button.textContent = setup ? 'Create secure workspace ↗' : 'Sign in to AIRVOX ↗';
+      button.innerHTML = (setup ? 'Create secure workspace' : 'Sign in to AIRVOX') + ' <span>↗</span>';
     }
   });
 }
@@ -75,7 +84,7 @@ function shell() {
   $('#appRoot').classList.remove('hidden');
   $('#appRoot').innerHTML =
     '<aside class="sidebar" id="sidebar">' +
-      '<a class="portal-brand" href="/"><span class="brand-mark">A</span><span><b>AIRVOX</b><small>OPERATIONS PORTAL</small></span></a>' +
+      '<a class="portal-brand" href="/"><span class="brand-logo-frame"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt=""></span><span><b>AIRVOX</b><small>LOGISTICS / PORTAL</small></span></a>' +
       '<div class="side-label">WORKSPACE</div>' +
       '<button class="nav-btn active" data-page="overview"><span>▦</span> Overview</button>' +
       '<button class="nav-btn" data-page="quotes"><span>⌑</span> Quote enquiries</button>' +
@@ -150,7 +159,7 @@ async function showOverview() {
       (recentCampaigns.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>CAMPAIGN</th><th>RECIPIENTS</th><th>STATUS</th></tr></thead><tbody>' + recentCampaigns.slice(0,6).map(function (c) { return '<tr><td><b>' + escapeHtml(c.name) + '</b><br><span class="muted">' + escapeHtml(c.subject) + '</span></td><td>' + Number(c.total_recipients || 0) + '</td><td>' + pill(c.status) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="empty">No campaigns yet. Create a campaign for contacts who have permission to receive your email.</div>') +
     '</div><div class="panel"><div class="panel-head"><h3>Quick actions</h3><span class="muted">WORKSPACE</span></div>' +
       '<div class="quick-row"><span class="quick-icon">⌑</span><div><b>Review quote enquiries</b><small>Incoming shipment requests</small></div><button data-page="quotes">OPEN →</button></div>' +
-      '<div class="quick-row"><span class="quick-icon">✉</span><div><b>Configure mail sender</b><small>Connect your Gmail mailbox</small></div><button data-page="settings">OPEN →</button></div>' +
+      '<div class="quick-row"><span class="quick-icon">✉</span><div><b>Configure mail sender</b><small>Connect Gmail or Zoho Mail</small></div><button data-page="settings">OPEN →</button></div>' +
       '<div class="quick-row"><span class="quick-icon">▤</span><div><b>Campaign history</b><small>Delivery and recipient records</small></div><button data-page="campaigns">OPEN →</button></div>' +
     '</div></div>';
 }
@@ -253,38 +262,74 @@ async function showCampaigns() {
 async function showSettings() {
   const data = await api('/settings');
   const s = data.settings || {};
+  const provider = s.provider === 'zoho' ? 'zoho' : 'gmail';
+  const smtpHost = s.smtp_host || (provider === 'zoho' ? 'smtppro.zoho.com' : 'smtp.gmail.com');
+  const providerName = provider === 'zoho' ? 'Zoho Mail' : 'Google / Gmail';
+  const providerHint = provider === 'zoho'
+    ? '<b>Zoho Mail:</b> Domain-based paid organisation accounts commonly use <b>smtppro.zoho.com</b>; personal or free-organisation accounts use <b>smtp.zoho.com</b>. Confirm the exact host in Zoho Mail Admin Console → Server Configurations. Use an application-specific password when your account requires one.'
+    : '<b>Google / Gmail:</b> Use a Google App Password. Do not enter your normal Google account password. App Passwords require Google 2-Step Verification.';
   $('#pageContent').innerHTML =
-    '<div class="welcome"><div><div class="kicker">MAIL CONFIGURATION</div><h2>Email settings</h2><p>Configure the mailbox used for individual AIRVOX outreach messages.</p></div>' + (s.configured ? '<span class="status completed">SENDER SAVED</span>' : '<span class="status new">NOT CONFIGURED</span>') + '</div>' +
-    '<div class="columns"><div class="panel"><div class="panel-head"><h3>Google / Gmail sender</h3><span class="muted">SMTP · TLS</span></div>' +
+    '<div class="welcome"><div><div class="kicker">MAIL CONFIGURATION</div><h2>Email settings</h2><p>Connect the mailbox AIRVOX uses for individual business outreach messages.</p></div>' + (s.configured ? '<span class="status completed">SENDER SAVED</span>' : '<span class="status new">NOT CONFIGURED</span>') + '</div>' +
+    '<div class="columns"><div class="panel mail-settings-panel"><div class="panel-head"><h3>Outgoing mail provider</h3><span class="muted">SMTP · ENCRYPTED</span></div>' +
       '<form id="settingsForm"><div class="form-grid">' +
+        '<div class="field"><label>Mail provider<select name="provider"><option value="gmail"' + (provider === 'gmail' ? ' selected' : '') + '>Google / Gmail</option><option value="zoho"' + (provider === 'zoho' ? ' selected' : '') + '>Zoho Mail</option></select></label></div>' +
+        '<div class="field"><label>SMTP server<input id="smtpHost" name="smtpHost" type="text" list="zohoSmtpHosts" required maxlength="80" value="' + escapeHtml(smtpHost) + '" placeholder="smtppro.zoho.com"></label><datalist id="zohoSmtpHosts"><option value="smtppro.zoho.com"><option value="smtp.zoho.com"><option value="smtppro.zoho.in"><option value="smtp.zoho.in"><option value="smtppro.zoho.eu"><option value="smtp.zoho.eu"></datalist></div>' +
         '<div class="field full"><label>Sender display name<input name="senderName" required maxlength="100" value="' + escapeHtml(s.sender_name || 'AIRVOX Logistics') + '"></label></div>' +
-        '<div class="field full"><label>Google email address<input name="senderAddress" type="email" required maxlength="254" autocomplete="email" value="' + escapeHtml(s.sender_address || '') + '" placeholder="yourbusiness@gmail.com"></label></div>' +
-        '<div class="field full"><label>Google App Password<input name="appPassword" type="password" maxlength="256" autocomplete="new-password" placeholder="' + (s.configured ? 'Leave blank to keep the saved app password' : 'Paste your Google App Password') + '"></label></div>' +
+        '<div class="field full"><label>Sender email address<input name="senderAddress" type="email" required maxlength="254" autocomplete="email" value="' + escapeHtml(s.sender_address || '') + '" placeholder="info@airvoxlogistics.co.in"></label></div>' +
+        '<div class="field full"><label><span data-password-label>' + (provider === 'zoho' ? 'Zoho App Password' : 'Google App Password') + '</span><input name="appPassword" type="password" maxlength="256" autocomplete="new-password" placeholder="' + (s.configured ? 'Leave blank to keep the saved password' : 'Paste your provider app password') + '"></label></div>' +
       '</div>' +
-      '<div class="mail-note"><b>Important:</b> Do not enter your normal Google account password here. Use a Google App Password specifically for mail access. It is encrypted by the Worker before it is stored, and the saved value is never sent back to this page. The app password field can be left blank when updating the sender name.</div>' +
-      '<div class="form-actions"><button class="btn btn-primary" type="submit">Save sender settings</button><button class="btn btn-light" type="button" id="testMail">Test connection</button></div>' +
+      '<div class="mail-note provider-hint" id="providerHint">' + providerHint + '</div>' +
+      '<div class="mail-facts"><span><b>465</b><small>SMTP PORT</small></span><span><b>SSL</b><small>ENCRYPTION</small></span><span><b>AES-GCM</b><small>CREDENTIAL STORAGE</small></span></div>' +
+      '<div class="form-actions"><button class="btn btn-primary" type="submit">Save sender settings <span>↗</span></button><button class="btn btn-light" type="button" id="testMail">Test connection</button></div>' +
       '</form></div>' +
-    '<div class="panel"><div class="panel-head"><h3>Connection overview</h3><span class="muted">STATUS</span></div>' +
-      '<div class="settings-line"><span>Provider</span><b>Google / Gmail</b></div>' +
-      '<div class="settings-line"><span>SMTP host</span><b>smtp.gmail.com</b></div>' +
-      '<div class="settings-line"><span>Connection port</span><b>465 · SSL/TLS</b></div>' +
+    '<div class="panel"><div class="panel-head"><h3>Connection overview</h3><span class="muted">SENDER STATUS</span></div>' +
+      '<div class="settings-provider-card"><span class="provider-orb">' + (provider === 'zoho' ? 'Z' : 'G') + '</span><div><b>' + providerName + '</b><small>' + (s.configured ? 'Sender configuration saved' : 'Waiting for configuration') + '</small></div></div>' +
+      '<div class="settings-line"><span>Provider</span><b>' + providerName + '</b></div>' +
+      '<div class="settings-line"><span>SMTP host</span><b>' + escapeHtml(smtpHost) + '</b></div>' +
+      '<div class="settings-line"><span>Connection</span><b>465 · SSL</b></div>' +
       '<div class="settings-line"><span>Sender mailbox</span><b>' + escapeHtml(s.sender_address || 'Not configured') + '</b></div>' +
       '<div class="settings-line"><span>Credential storage</span><b>Encrypted in D1</b></div>' +
       '<div class="settings-line"><span>Last update</span><b>' + escapeHtml(s.updated_at ? new Date(s.updated_at).toLocaleString() : 'Not configured') + '</b></div>' +
-      '<div class="inline-note">The connection test only checks SMTP authentication. It does not send an email. Actual sends occur only after you queue a campaign.</div>' +
+      '<div class="inline-note">The connection test checks SMTP authentication only. It does not send an email. Actual sends occur only after you queue a campaign.</div>' +
     '</div></div>';
-  $('#settingsForm').addEventListener('submit', saveSettings);
+  const form = $('#settingsForm');
+  form.addEventListener('submit', saveSettings);
+  form.elements.provider.addEventListener('change', syncMailProviderUI);
   $('#testMail').addEventListener('click', testMail);
+  syncMailProviderUI();
+}
+function syncMailProviderUI() {
+  const form = $('#settingsForm');
+  if (!form) return;
+  const zoho = form.elements.provider.value === 'zoho';
+  const host = form.elements.smtpHost;
+  const hint = $('#providerHint');
+  if (zoho) {
+    if (host.value === 'smtp.gmail.com') host.value = 'smtppro.zoho.com';
+    host.readOnly = false;
+    host.placeholder = 'smtppro.zoho.com';
+    hint.innerHTML = '<b>Zoho Mail:</b> Domain-based paid organisation accounts commonly use <b>smtppro.zoho.com</b>; personal or free-organisation accounts use <b>smtp.zoho.com</b>. Use the exact server shown in Zoho Mail Admin Console → Server Configurations. Use an application-specific password when your account requires one.';
+    form.querySelector('[data-password-label]').textContent = 'Zoho App Password';
+    form.elements.appPassword.placeholder = 'Paste your Zoho app-specific password';
+  } else {
+    host.value = 'smtp.gmail.com';
+    host.readOnly = true;
+    host.placeholder = 'smtp.gmail.com';
+    hint.innerHTML = '<b>Google / Gmail:</b> Use a Google App Password. Do not enter your normal Google account password. App Passwords require Google 2-Step Verification.';
+    form.querySelector('[data-password-label]').textContent = 'Google App Password';
+    form.elements.appPassword.placeholder = 'Paste your Google App Password';
+  }
 }
 async function saveSettings(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const values = new FormData(form);
+  const provider = form.elements.provider.value;
   const payload = {
-    provider: 'gmail',
+    provider: provider,
     senderName: values.get('senderName'),
     senderAddress: values.get('senderAddress'),
-    smtpHost: 'smtp.gmail.com',
+    smtpHost: provider === 'gmail' ? 'smtp.gmail.com' : form.elements.smtpHost.value.trim().toLowerCase(),
     smtpPort: 465,
     appPassword: values.get('appPassword')
   };
@@ -294,13 +339,13 @@ async function saveSettings(event) {
   try {
     await api('/settings', { method: 'PUT', body: JSON.stringify(payload) });
     form.elements.appPassword.value = '';
-    toast('Gmail sender settings saved.');
+    toast((provider === 'zoho' ? 'Zoho Mail' : 'Gmail') + ' sender settings saved.');
     await showSettings();
   } catch (error) {
     toast(error.message);
   } finally {
     button.disabled = false;
-    button.textContent = 'Save sender settings';
+    button.innerHTML = 'Save sender settings <span>↗</span>';
   }
 }
 async function testMail() {
@@ -313,10 +358,11 @@ async function testMail() {
   } catch (error) {
     toast(error.message);
   } finally {
-    button.disabled = false;
     button.textContent = 'Test connection';
+    button.disabled = false;
   }
 }
+
 async function handleAction(action, id, status) {
   if (action === 'quote-status') {
     try {

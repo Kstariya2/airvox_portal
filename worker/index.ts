@@ -92,7 +92,7 @@ function escapeHtml(value: string) {
 function encodeHeader(value: string) { return `=?UTF-8?B?${toB64(encoder.encode(value))}?=`; }
 function base64Lines(value: string) { return value.match(/.{1,76}/g)?.join('\r\n') || ''; }
 function getHost(host: string) {
-  const allowed = ['smtp.gmail.com', 'smtp.zoho.com', 'smtp.zoho.in', 'smtp.zoho.eu'];
+  const allowed = ['smtp.gmail.com', 'smtp.zoho.com', 'smtp.zoho.in', 'smtp.zoho.eu', 'smtppro.zoho.com', 'smtppro.zoho.in', 'smtppro.zoho.eu'];
   if (!allowed.includes(host)) throw new Error('Unsupported SMTP host. Choose Gmail or Zoho from Settings.');
   return host;
 }
@@ -392,7 +392,9 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (path === '/settings' && method === 'PUT') {
     const input = await body<{ provider: string; senderName: string; senderAddress: string; smtpHost: string; smtpPort: number; appPassword: string }>(request);
     const provider = input.provider === 'zoho' ? 'zoho' : 'gmail';
-    const host = provider === 'gmail' ? 'smtp.gmail.com' : (['smtp.zoho.com', 'smtp.zoho.in', 'smtp.zoho.eu'].includes(input.smtpHost) ? input.smtpHost : 'smtp.zoho.in');
+    const requestedHost = String(input.smtpHost || '').trim().toLowerCase();
+    if (provider === 'zoho' && !/^(smtp|smtppro)\\.zoho\\.(com|in|eu)$/.test(requestedHost)) return fail('Choose a valid Zoho SMTP server host.');
+    const host = provider === 'gmail' ? 'smtp.gmail.com' : requestedHost;
     const email = String(input.senderAddress || '').trim().toLowerCase();
     const password = String(input.appPassword || '').replace(/\s/g, '');
     if (!validEmail(email)) return fail('Enter the sender mailbox address.');
@@ -482,7 +484,7 @@ export default {
     headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
     headers.set('X-Frame-Options', 'DENY');
     headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://images.unsplash.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    headers.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://images.unsplash.com https://airvoxlogistics.co.in; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
   },
   async queue(batch: MessageBatch<{ campaignId: string }>, env: Env) { await consumeQueue(batch, env); },
