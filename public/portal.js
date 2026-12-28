@@ -96,6 +96,7 @@ function shell() {
       '<button class="nav-btn active" data-page="overview"><span>▦</span> Overview</button>' +
       '<button class="nav-btn" data-page="outreach"><span>✉</span> Email outreach</button>' +
       '<button class="nav-btn" data-page="campaigns"><span>▤</span> Campaign history</button>' +
+      '<button class="nav-btn ai-nav" data-page="airvox-ai"><span>✦</span> Airvox AI <small>BETA</small></button>' +
       adminNavigation +
       '<div class="sidebar-bottom"><div class="user-badge">' + escapeHtml(displayName.charAt(0).toUpperCase()) + '</div><div class="user-info"><b>' + escapeHtml(displayName) + '</b><small>' + roleLabel + '</small></div><button class="logout" id="logoutBtn" title="Sign out">↗</button></div>' +
     '</aside>' +
@@ -133,15 +134,16 @@ async function navigate(page) {
     page = 'overview';
   }
   currentPage = page;
-  const names = { overview: 'Overview', outreach: 'Email outreach', campaigns: 'Campaign history', team: 'Team management', settings: 'Email settings' };
+  const names = { overview: 'Overview', outreach: 'Email outreach', campaigns: 'Campaign history', 'airvox-ai': 'Airvox AI', team: 'Team management', settings: 'Email settings' };
   $('#pageTitle').textContent = names[page] || 'Overview';
   $$('.nav-btn').forEach(function (btn) { btn.classList.toggle('active', btn.dataset.page === page); });
   $('#sidebar').classList.remove('open');
   $('#pageContent').innerHTML = '<div class="panel empty">Loading workspace data...</div>';
   try {
     if (page === 'overview') await showOverview();
-    else if (page === 'outreach') showOutreach();
+    else if (page === 'outreach') await showOutreach();
     else if (page === 'campaigns') await showCampaigns();
+    else if (page === 'airvox-ai') showAirvoxAI();
     else if (page === 'team') await showTeamManagement();
     else if (page === 'settings') await showSettings();
   } catch (error) {
@@ -199,35 +201,138 @@ async function showOverview() {
     '</div><div class="panel"><div class="panel-head"><h3>Quick actions</h3><span class="muted">WORKSPACE</span></div>' +
       adminQuickActions +
       '<div class="quick-row"><span class="quick-icon">▤</span><div><b>Campaign history</b><small>Delivery and recipient records</small></div><button data-page="campaigns">OPEN →</button></div>' +
+      '<div class="quick-row"><span class="quick-icon">✦</span><div><b>Airvox AI <small class="beta-inline">BETA</small></b><small>Preview the upcoming AI workspace</small></div><button data-page="airvox-ai">PREVIEW →</button></div>' +
     '</div></div>';
 }
-function showOutreach() {
-  $('#pageContent').innerHTML =
-    '<div class="welcome"><div><div class="kicker">EMAIL WORKSPACE</div><h2>Create a one-to-one outreach campaign</h2><p>Each recipient receives an individual email. Maximum 100 unique addresses per campaign.</p></div></div>' +
-    '<div class="columns"><div class="panel"><form id="campaignForm">' +
-      '<div class="form-grid">' +
-        '<div class="field"><label>Campaign name<input name="name" required maxlength="100" placeholder="e.g. Export freight introduction"></label></div>' +
-        '<div class="field"><label>Email subject<input name="subject" required maxlength="180" placeholder="A logistics enquiry from AIRVOX"></label></div>' +
-        '<div class="field full"><label>Recipient email addresses<input name="recipients" required placeholder="contact@company.com, name@business.com"></label><small class="muted" id="recipientCount">0 unique addresses · max 100</small></div>' +
-        '<div class="field full"><label>Message<textarea name="message" required maxlength="12000" placeholder="Write a relevant, truthful business introduction..."></textarea></label></div>' +
-        '<div class="field"><label>Call-to-action label (optional)<input name="ctaLabel" maxlength="80" placeholder="View our services"></label></div>' +
-        '<div class="field"><label>Call-to-action URL (HTTPS)<input name="ctaUrl" placeholder="https://airvoxlogistics.co.in"></label></div>' +
-        '<div class="field full"><label>Document / catalogue link (optional)<input name="attachmentUrl" placeholder="https://..."></label></div>' +
-      '<div class="field full"><label class="consent"><input type="checkbox" name="trackOpens"><span>Enable optional open tracking. The email will include a clear notice. Loading images may register an open; privacy protections can make this signal inaccurate.</span></label></div>' +
-      '</div>' +
-      '<label class="consent"><input type="checkbox" name="consentConfirmed" required><span>I confirm that every recipient has agreed to receive this communication or that a valid existing business relationship permits it. I will not use scraped, purchased or unsolicited bulk email lists.</span></label>' +
-      '<div class="form-actions"><button class="btn btn-primary" type="submit">Queue individual emails ↗</button><button class="btn btn-light" type="reset">Clear form</button></div>' +
-      '<div class="mail-note">This sends a separate message to each recipient through the configured mailbox. Unsubscribe links and the suppression list are applied. Delivery remains subject to Gmail and recipient-server limits.</div>' +
-    '</form></div><div class="panel"><div class="panel-head"><h3>Recipient preview</h3><span class="muted">INDIVIDUAL DELIVERY</span></div><div class="preview-box" id="messagePreview">Your message preview will appear here. Each recipient is placed in their own To field, not exposed to the others.</div><div class="mail-note">Only contact people who expect this message. A campaign should be relevant, clearly identify AIRVOX and make opting out easy.</div></div></div>';
-  const form = $('#campaignForm');
-  const recipientInput = form.elements.recipients;
-  recipientInput.addEventListener('input', updateRecipients);
-  form.elements.message.addEventListener('input', updatePreview);
-  form.elements.subject.addEventListener('input', updatePreview);
-  form.elements.trackOpens.addEventListener('change', updatePreview);
-  form.addEventListener('submit', submitCampaign);
-  form.addEventListener('reset', function () { window.setTimeout(function () { updateRecipients(); updatePreview(); }, 0); });
-  updateRecipients();
+
+let selectedAttachments = [];
+let draftDB = null;
+const draftKey = () => 'airvox-compose:' + (currentUser ? currentUser.id : 'guest');
+function openDraftDB() {
+ if(draftDB)return draftDB;
+ draftDB=new Promise((resolve,reject)=>{
+  const req=indexedDB.open('airvox-compose-drafts',1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('files',{keyPath:'userId'});
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+ });
+ return draftDB;
+}
+async function persistFiles() {
+ if(!currentUser||!window.indexedDB)return;
+ const db=await openDraftDB();
+ await new Promise((resolve,reject)=>{
+  const tx=db.transaction('files','readwrite');
+  tx.objectStore('files').put({userId:currentUser.id,files:selectedAttachments});
+  tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+ });
+}
+async function restoreFiles() {
+ if(!currentUser||!window.indexedDB)return [];
+ const db=await openDraftDB();
+ return await new Promise((resolve,reject)=>{
+  const tx=db.transaction('files','readonly'),req=tx.objectStore('files').get(currentUser.id);
+  req.onsuccess=()=>resolve(req.result?.files||[]);req.onerror=()=>reject(req.error);
+ });
+}
+async function eraseFiles() {
+ if(!currentUser||!window.indexedDB)return;
+ try{const db=await openDraftDB();await new Promise((resolve,reject)=>{
+  const tx=db.transaction('files','readwrite');tx.objectStore('files').delete(currentUser.id);
+  tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+ });}catch(_){}
+}
+function sizeLabel(bytes){return bytes<1024?bytes+' B':bytes<1048576?(bytes/1024).toFixed(0)+' KB':(bytes/1048576).toFixed(1)+' MB';}
+function renderAttachments(){
+ const host=$('#attachmentList');if(!host)return;
+ host.innerHTML=selectedAttachments.map((f,i)=>'<div class="attachment-chip"><span>📎</span><b>'+escapeHtml(f.name)+'</b><small>'+sizeLabel(f.size)+'</small><button type="button" data-remove-file="'+i+'">×</button></div>').join('');
+ const total=selectedAttachments.reduce((s,f)=>s+f.size,0);
+ $('#attachmentHint').textContent=selectedAttachments.length+' / 4 files · '+sizeLabel(total)+' / 4 MB';
+}
+function addAttachments(files){
+ const valid=/\.(pdf|png|jpe?g|docx?|xlsx?|csv|txt)$/i;
+ for(const f of files){
+  const sum=selectedAttachments.reduce((s,x)=>s+x.size,0);
+  if(!valid.test(f.name)){toast('Unsupported file type. Use PDF, images, Word, Excel, CSV or TXT.');continue;}
+  if(f.size>1536*1024){toast(f.name+' is over 1.5 MB.');continue;}
+  if(selectedAttachments.length>=4||sum+f.size>4*1024*1024){toast('Limit: 4 files and 4 MB total.');break;}
+  selectedAttachments.push(f);
+ }
+ renderAttachments();
+}
+function saveDraft(form){
+ if(!form||!currentUser)return;
+ const keys=['name','recipients','subject','message','ctaLabel','ctaUrl','attachmentUrl'],data={};
+ keys.forEach(k=>data[k]=form.elements[k].value);
+ data.trackOpens=form.elements.trackOpens.checked;data.consentConfirmed=form.elements.consentConfirmed.checked;
+ try{localStorage.setItem(draftKey(),JSON.stringify(data));$('#draftStatus').textContent='Saved on this device';$('#draftStatus').classList.add('saved');}catch(_){toast('Browser storage is full.');}
+}
+async function restoreDraft(form){
+ try{
+  const data=JSON.parse(localStorage.getItem(draftKey())||'null');
+  if(data){['name','recipients','subject','message','ctaLabel','ctaUrl','attachmentUrl'].forEach(k=>{if(typeof data[k]==='string')form.elements[k].value=data[k];});form.elements.trackOpens.checked=!!data.trackOpens;form.elements.consentConfirmed.checked=!!data.consentConfirmed;}
+ }catch(_){}
+ try{selectedAttachments=await restoreFiles();}catch(_){selectedAttachments=[];toast('Could not restore saved attachments.');}
+ renderAttachments();updateRecipients();updatePreview();
+ if(localStorage.getItem(draftKey())||selectedAttachments.length){$('#draftStatus').textContent='Draft restored from this device';$('#draftStatus').classList.add('saved');}
+}
+async function clearDraft(){
+ try{localStorage.removeItem(draftKey());}catch(_){}
+ selectedAttachments=[];renderAttachments();await eraseFiles();
+}
+function showAirvoxAI(){
+ $('#pageContent').innerHTML=
+ '<div class="ai-hero"><div class="ai-orbit">✦</div><div><div class="kicker">AIRVOX INTELLIGENCE / EXPERIMENTAL</div><h2>Airvox AI</h2><p>An intelligent operations layer for customer research and sharper logistics workflows.</p><div class="ai-badges"><span>BETA</span><span>DEVELOPMENT MODE</span></div></div></div>'+
+ '<div class="ai-panel"><div class="ai-panel-head"><div class="kicker">EARLY ACCESS PREVIEW</div><span class="ai-status">● Not connected yet</span></div><h3>The next layer is being built.</h3><p>Design preview only. No AI model, lead-search automation or external data connection is active here yet.</p><div class="ai-cards"><article><small>01 / RESEARCH</small><b>Company intelligence</b><p>Build concise, verified company briefs.</p></article><article><small>02 / OUTREACH</small><b>Outreach copilot</b><p>Draft relevant messages from checked context.</p></article><article><small>03 / OPERATIONS</small><b>Logistics assistant</b><p>Organise freight requirements and service notes.</p></article></div><div class="ai-roadmap"><span>INTERFACE · IN PROGRESS</span><span>KNOWLEDGE LAYER · PLANNED</span><span>AI WORKFLOWS · PLANNED</span></div></div>';
+}
+
+async function showOutreach(){
+ $('#pageContent').innerHTML=
+ '<div class="welcome compose-welcome"><div><div class="kicker">EMAIL WORKSPACE / COMPOSE</div><h2>Write once. Send individually.</h2><p>Gmail-style composition with private delivery, saved drafts and real file attachments.</p></div><div class="draft-indicator"><i></i><span id="draftStatus">Draft ready</span></div></div>'+
+ '<div class="compose-layout"><section class="compose-card"><form id="campaignForm">'+
+ '<div class="compose-head"><span>✉ &nbsp; New message</span><small>ONE-TO-ONE DELIVERY</small></div>'+
+ '<div class="compose-fields"><div class="compose-row"><label>Campaign</label><input name="name" required maxlength="100" placeholder="e.g. Export freight introduction"></div>'+
+ '<div class="compose-row"><label>To</label><input name="recipients" required placeholder="Add email addresses, separated by commas"><small id="recipientCount">0 / 100</small></div>'+
+ '<div class="compose-row"><label>Subject</label><input name="subject" required maxlength="180" placeholder="A logistics enquiry from AIRVOX"></div></div>'+
+ '<div class="compose-toolbar"><span>MESSAGE</span><select id="messageTemplate"><option value="">Quick template…</option><option value="intro">Freight introduction</option><option value="followup">Business follow-up</option><option value="quote">Quote follow-up</option></select></div>'+
+ '<div class="field compose-body"><textarea name="message" required maxlength="12000" placeholder="Write a clear, relevant message..." spellcheck="true"></textarea></div>'+
+ '<details class="compose-more"><summary>More options <small>CTA · document link · open tracking</small></summary><div class="compose-more-grid"><div class="field"><label>CTA label<input name="ctaLabel" maxlength="80" placeholder="View our services"></label></div><div class="field"><label>CTA URL<input name="ctaUrl" placeholder="https://airvoxlogistics.co.in"></label></div><div class="field full"><label>Document / catalogue link<input name="attachmentUrl" placeholder="https://..."></label></div><label class="consent full"><input type="checkbox" name="trackOpens"><span>Enable optional open tracking. Image loads can be inaccurate.</span></label></div></details>'+
+ '<div class="compose-attach"><label class="attach-picker" for="attachmentPicker">📎 &nbsp; Attach files</label><input id="attachmentPicker" type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt" multiple hidden><span id="attachmentHint">0 / 4 files · 0 B / 4 MB</span><div id="attachmentList" class="attachment-list"></div><small>PDF, images, Word, Excel, CSV or TXT · max 1.5 MB each</small></div>'+
+ '<div class="compose-consent"><label class="consent"><input type="checkbox" name="consentConfirmed" required><span>I confirm each recipient has agreed to receive this communication or a valid existing business relationship permits it. No scraped, purchased or unsolicited bulk lists.</span></label></div>'+
+ '<div class="compose-actions"><button class="btn btn-primary compose-send" type="submit">Send individual emails ↗</button><button class="btn btn-light" type="reset">Clear draft</button><small>🔒 Private recipient delivery · unsubscribe enabled</small></div></form></section>'+
+ '<aside class="compose-preview"><div class="preview-title"><div><div class="kicker">LIVE PREVIEW</div><h3>Recipient view</h3></div><span>● LIVE</span></div><div id="messagePreview" class="email-preview"><div class="email-preview-head">AIRVOX<small>LOGISTICS</small></div><h4>Your subject will appear here</h4><div class="email-preview-body">Your message preview will appear here.</div><div class="email-preview-sign">Regards,<br><b>AIRVOX Logistics Team</b><br>airvoxlogistics.co.in</div><footer>Unsubscribe link included automatically</footer></div><div class="preview-tip">✦ Each recipient gets an individual email. Other addresses are never exposed.</div><div class="preview-tip">◷ Draft text and attachments are saved in this browser, including after refresh.</div></aside></div>';
+ const form=$('#campaignForm');
+ await restoreDraft(form);
+ form.addEventListener('input',()=>saveDraft(form));
+ form.addEventListener('change',e=>{
+  if(e.target.id==='attachmentPicker'){
+   addAttachments(Array.from(e.target.files||[]));e.target.value='';
+   persistFiles().then(()=>saveDraft(form)).catch(()=>toast('Could not save attachments in this browser.'));
+   updatePreview();return;
+  }
+  saveDraft(form);updatePreview();
+ });
+ form.elements.recipients.addEventListener('input',updateRecipients);
+ form.elements.message.addEventListener('input',updatePreview);
+ form.elements.subject.addEventListener('input',updatePreview);
+ $('#attachmentList').addEventListener('click',e=>{
+  const b=e.target.closest('[data-remove-file]');if(!b)return;
+  selectedAttachments.splice(Number(b.dataset.removeFile),1);renderAttachments();
+  persistFiles().then(()=>saveDraft(form)).catch(()=>toast('Could not update saved attachments.'));
+  updatePreview();
+ });
+ $('#messageTemplate').addEventListener('change',e=>{
+  const templates={
+   intro:'Hello,\n\nI’m reaching out from AIRVOX Logistics to introduce our freight services: air freight, ocean freight (FCL/LCL), road transportation, customs clearance and door-to-door solutions.\n\nWould you be open to a short conversation about your current shipping requirements?\n\nRegards,\nAIRVOX Logistics Team',
+   followup:'Hello,\n\nI wanted to follow up on my earlier note about AIRVOX Logistics. Please let me know if you have upcoming freight requirements or would like a brief overview of our services.\n\nRegards,\nAIRVOX Logistics Team',
+   quote:'Hello,\n\nThank you for considering AIRVOX Logistics. Please share the origin, destination, cargo details and preferred timeline so our operations team can review the requirement.\n\nRegards,\nAIRVOX Logistics Team'
+  };
+  if(!templates[e.target.value])return;
+  if(form.elements.message.value.trim()&&!window.confirm('Replace the current message with this template?')){e.target.value='';return;}
+  form.elements.message.value=templates[e.target.value];e.target.value='';updatePreview();saveDraft(form);
+ });
+ form.addEventListener('submit',submitCampaign);
+ form.addEventListener('reset',()=>window.setTimeout(()=>{clearDraft();updateRecipients();updatePreview();},0));
+ updateRecipients();updatePreview();
 }
 function splitRecipients(value) {
   return Array.from(new Set(String(value || '').split(/[\s,;]+/).map(function (x) { return x.trim().toLowerCase(); }).filter(Boolean)));
@@ -236,46 +341,34 @@ function updateRecipients() {
   const form = $('#campaignForm');
   if (!form) return;
   const list = splitRecipients(form.elements.recipients.value);
-  $('#recipientCount').textContent = list.length + ' unique addresses · max 100';
+  $('#recipientCount').textContent = list.length + ' / 100 recipients' + (list.length > 100 ? ' · limit exceeded' : '');
 }
-function updatePreview() {
-  const form = $('#campaignForm');
-  if (!form) return;
-  const subject = form.elements.subject.value.trim();
-  const message = form.elements.message.value.trim();
-  const trackingNote = form.elements.trackOpens.checked ? '\n\n[Email footer: Optional open analytics is enabled. Loading images may register an open.]' : '';
-  $('#messagePreview').textContent = (subject ? 'Subject: ' + subject + '\n\n' : '') + (message || 'Your message preview will appear here.') + '\n\nRegards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in' + trackingNote;
+function updatePreview(){
+ const form=$('#campaignForm');if(!form)return;
+ const subject=form.elements.subject.value.trim(),message=form.elements.message.value.trim(),preview=$('#messagePreview');
+ if(!preview)return;
+ preview.innerHTML='<div class="email-preview-head">AIRVOX<small>LOGISTICS</small></div><h4>'+escapeHtml(subject||'Your subject will appear here')+'</h4><div class="email-preview-body">'+(message?escapeHtml(message).replace(/\r?\n/g,'<br>'):'Your message preview will appear here.')+'</div>'+
+ (selectedAttachments.length?'<div class="email-preview-files">📎 '+selectedAttachments.map(f=>escapeHtml(f.name)).join(' · ')+'</div>':'')+
+ '<div class="email-preview-sign">Regards,<br><b>AIRVOX Logistics Team</b><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></div><footer>Unsubscribe link included automatically</footer>';
 }
-async function submitCampaign(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const emails = splitRecipients(form.elements.recipients.value);
-  if (!emails.length || emails.length > 100) { toast('Enter between 1 and 100 unique recipient addresses.'); return; }
-  const payload = {
-    name: form.elements.name.value.trim(),
-    subject: form.elements.subject.value.trim(),
-    message: form.elements.message.value.trim(),
-    recipients: emails,
-    ctaLabel: form.elements.ctaLabel.value.trim(),
-    ctaUrl: form.elements.ctaUrl.value.trim(),
-    attachmentUrl: form.elements.attachmentUrl.value.trim(),
-    consentConfirmed: form.elements.consentConfirmed.checked,
-    trackOpens: form.elements.trackOpens.checked
-  };
-  const button = form.querySelector('button[type="submit"]');
-  button.disabled = true;
-  button.textContent = 'Queuing campaign...';
-  try {
-    const result = await api('/campaigns', { method: 'POST', body: JSON.stringify(payload) });
-    toast('Campaign queued for ' + result.total + ' individual emails.');
-    form.reset();
-    await navigate('campaigns');
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    button.disabled = false;
-    button.textContent = 'Queue individual emails ↗';
-  }
+async function submitCampaign(event){
+ event.preventDefault();const form=event.currentTarget,emails=splitRecipients(form.elements.recipients.value);
+ if(!emails.length||emails.length>100){toast('Enter between 1 and 100 unique addresses.');return;}
+ if(!form.elements.consentConfirmed.checked){toast('Confirm recipient permission before sending.');return;}
+ const button=form.querySelector('button[type="submit"]');button.disabled=true;button.textContent='Queueing emails…';
+ try{
+  const data=new FormData();
+  data.set('name',form.elements.name.value.trim());data.set('subject',form.elements.subject.value.trim());data.set('message',form.elements.message.value.trim());
+  data.set('recipients',JSON.stringify(emails));data.set('ctaLabel',form.elements.ctaLabel.value.trim());data.set('ctaUrl',form.elements.ctaUrl.value.trim());
+  data.set('attachmentUrl',form.elements.attachmentUrl.value.trim());data.set('consentConfirmed',form.elements.consentConfirmed.checked?'true':'false');data.set('trackOpens',form.elements.trackOpens.checked?'true':'false');
+  selectedAttachments.forEach(file=>data.append('attachments',file,file.name));
+  const response=await fetch('/api/campaigns',{method:'POST',credentials:'same-origin',body:data});
+  let result={};try{result=await response.json();}catch(_){}
+  if(!response.ok)throw new Error(result.error||('Request failed ('+response.status+')'));
+  toast('Campaign queued for '+result.total+' individual emails.');
+  await clearDraft();form.reset();await navigate('campaigns');
+ }catch(error){toast(error.message);}
+ finally{button.disabled=false;button.textContent='Send individual emails ↗';}
 }
 async function showCampaigns() {
   const data = await api('/campaigns');
@@ -291,6 +384,7 @@ async function showCampaignDetail(campaignId) {
   const data = await api('/campaigns/' + encodeURIComponent(campaignId));
   const campaign = data.campaign || {};
   const recipients = data.recipients || [];
+  const attachments = data.attachments || [];
   const opened = recipients.filter(function (r) { return !!r.first_opened_at; }).length;
   $('#pageContent').innerHTML =
     '<div class="welcome"><div><div class="kicker">RECIPIENT DELIVERY</div><h2>' + escapeHtml(campaign.name || 'Campaign details') + '</h2><p>' + escapeHtml(campaign.subject || '') + '</p></div><button class="btn btn-light" data-page="campaigns">← All campaigns</button></div>' +
@@ -299,6 +393,7 @@ async function showCampaignDetail(campaignId) {
       '<div class="stat"><div class="stat-top">SENT</div><strong>' + Number(campaign.sent_count || 0) + '</strong><small>Accepted by the SMTP server</small></div>' +
       '<div class="stat"><div class="stat-top">OPEN DETECTED</div><strong>' + (campaign.track_opens ? opened : 'Off') + '</strong><small>' + (campaign.track_opens ? 'Image-load signals only' : 'Tracking disabled') + '</small></div>' +
     '</div>' +
+    (attachments.length ? '<div class="panel"><div class="panel-head"><h3>Files sent</h3><span class="muted">' + attachments.length + ' ATTACHMENTS</span></div><div class="sent-attachment-list">' + attachments.map(function (file) { return '<div>📎 <b>' + escapeHtml(file.filename) + '</b><small>' + sizeLabel(Number(file.size_bytes || 0)) + '</small></div>'; }).join('') + '</div></div>' : '') +
     '<div class="panel"><div class="panel-head"><h3>Recipient status</h3><span class="muted">' + recipients.length + ' CONTACTS</span></div>' +
     (recipients.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>EMAIL</th><th>DELIVERY</th><th>OPEN DETECTION</th><th>FIRST DETECTED</th></tr></thead><tbody>' +
       recipients.map(function (r) { const openedAt = r.first_opened_at ? new Date(r.first_opened_at).toLocaleString() : 'Not detected'; const openState = campaign.track_opens ? (r.first_opened_at ? '<span class="status completed">OPEN DETECTED</span>' : '<span class="status new">NOT DETECTED</span>') : '<span class="muted">Off</span>'; return '<tr><td><b>' + escapeHtml(r.email) + '</b></td><td>' + pill(r.status) + '</td><td>' + openState + '</td><td>' + escapeHtml(openedAt) + '</td></tr>'; }).join('') +

@@ -97,6 +97,27 @@ function escapeHtml(value: string) {
 }
 function encodeHeader(value: string) { return `=?UTF-8?B?${toB64(encoder.encode(value))}?=`; }
 function base64Lines(value: string) { return value.match(/.{1,76}/g)?.join('\r\n') || ''; }
+
+const ATTACHMENT_MIME_TYPES: Record<string,string> = {
+ pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',
+ doc:'application/msword',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+ xls:'application/vnd.ms-excel',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+ csv:'text/csv',txt:'text/plain'
+};
+const MAX_CAMPAIGN_ATTACHMENT_BYTES=4*1024*1024;
+const MAX_SINGLE_ATTACHMENT_BYTES=1536*1024;
+function safeAttachmentName(value:string){
+ const name=String(value||'attachment').replace(/\\/g,'/').split('/').pop()||'attachment';
+ return name.replace(/\r/g,'_').replace(/\n/g,'_').replace(/\0/g,'_').slice(0,120);
+}
+function attachmentMimeType(filename:string){return ATTACHMENT_MIME_TYPES[filename.toLowerCase().split('.').pop()||'']||'';}
+function blobBytes(value:unknown):Uint8Array{
+ if(value instanceof ArrayBuffer)return new Uint8Array(value);
+ if(ArrayBuffer.isView(value))return new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+ return new Uint8Array();
+}
+function mimeSafeFilename(value:string){return safeAttachmentName(value).replace(/[^\x20-\x7E]/g,'_').replace(/["\\;]/g,'_');}
+
 function getHost(host: string) {
   const allowed = ['smtp.gmail.com', 'smtp.zoho.com', 'smtp.zoho.in', 'smtp.zoho.eu', 'smtppro.zoho.com', 'smtppro.zoho.in', 'smtppro.zoho.eu'];
   if (!allowed.includes(host)) throw new Error('Unsupported SMTP host. Choose Gmail or Zoho from Settings.');
@@ -161,57 +182,56 @@ async function testSmtp(config: MailConfig, password: string) {
   try { await smtpCommand(conn, 'NOOP', [250]); }
   finally { await smtpClose(conn); }
 }
-function htmlForEmail(bodyText: string, ctaLabel: string | null, ctaUrl: string | null, attachmentUrl: string | null, unsubscribeUrl: string, trackingPixelUrl = '') {
-  const text = escapeHtml(bodyText).replace(/\r?\n/g, '<br>');
-  const cta = ctaLabel && ctaUrl ? `<p style="margin:28px 0"><a href="${escapeHtml(ctaUrl)}" style="background:#176fc2;color:#fff;padding:13px 20px;border-radius:7px;text-decoration:none;font-weight:700">${escapeHtml(ctaLabel)}</a></p>` : '';
-  const attachment = attachmentUrl ? `<p style="margin:18px 0"><a href="${escapeHtml(attachmentUrl)}" style="color:#176fc2">View attached document / PDF</a></p>` : '';
-  return `<!doctype html><html><body style="margin:0;background:#f4f7fb;font-family:Arial,sans-serif;color:#25344a"><div style="max-width:640px;margin:32px auto;background:#fff;border:1px solid #e5eaf1;border-radius:12px;overflow:hidden"><div style="padding:24px 32px;background:#0b1b32;color:#fff;font-size:20px;font-weight:700;letter-spacing:2px">AIRVOX</div><div style="padding:32px;line-height:1.75;font-size:15px">${text}${cta}${attachment}<p style="margin-top:30px">Regards,<br><strong>AIRVOX Logistics Team</strong><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></p></div><div style="padding:18px 32px;background:#f7f9fc;border-top:1px solid #e7edf4;font-size:11px;color:#718096">${trackingPixelUrl ? '<p style="margin:0 0 8px">This email includes optional open analytics. Loading images may register an open; email privacy features can affect accuracy.</p>' : ''}You are receiving this business message from AIRVOX. <a href="${unsubscribeUrl}">Unsubscribe</a> from future messages.</div></div>${trackingPixelUrl ? `<img src="${escapeHtml(trackingPixelUrl)}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;opacity:0">` : ''}</body></html>`;
+function htmlForEmail(bodyText:string,ctaLabel:string|null,ctaUrl:string|null,attachmentUrl:string|null,unsubscribeUrl:string,trackingPixelUrl='',attachmentNames:string[]=[]){
+ const text=escapeHtml(bodyText).replace(/\r?\n/g,'<br>');
+ const cta=ctaLabel&&ctaUrl?'<p style="margin:26px 0"><a href="'+escapeHtml(ctaUrl)+'" style="display:inline-block;background:#f26742;color:#fff;padding:13px 21px;border-radius:7px;text-decoration:none;font-weight:700">'+escapeHtml(ctaLabel)+'</a></p>':'';
+ const doc=attachmentUrl?'<p><a href="'+escapeHtml(attachmentUrl)+'" style="color:#176fc2">View document / catalogue</a></p>':'';
+ const files=attachmentNames.length?'<div style="margin:20px 0;padding:13px;border:1px solid #e2eaf0;border-radius:8px;background:#f7f9fb"><b>Files attached</b><ul>'+attachmentNames.map(n=>'<li>'+escapeHtml(n)+'</li>').join('')+'</ul></div>':'';
+ const track=trackingPixelUrl?'<p>Optional open analytics is enabled. Image loading may register an open; privacy protections can affect accuracy.</p>':'';
+ const pixel=trackingPixelUrl?'<img src="'+escapeHtml(trackingPixelUrl)+'" width="1" height="1" alt="">':'';
+ return '<!doctype html><html><body style="margin:0;padding:24px 10px;background:#f2f5f8;font-family:Arial,sans-serif;color:#26394c"><div style="max-width:640px;margin:0 auto;background:#fff;border:1px solid #e0e7ed;border-radius:12px;overflow:hidden"><div style="height:5px;background:#f26742"></div><header style="padding:24px 30px;background:#0b1d31;color:#fff"><b style="font-size:22px;letter-spacing:3px">AIRVOX</b><div style="margin-top:4px;color:#ff9b7d;font-size:9px;letter-spacing:2px">LOGISTICS · GLOBAL FREIGHT NETWORK</div></header><main style="padding:30px;line-height:1.8;font-size:14px;color:#3d5063">'+text+cta+doc+files+'<p style="margin-top:28px;padding-top:18px;border-top:1px solid #edf1f4">Regards,<br><b style="color:#17354d">AIRVOX Logistics Team</b><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></p></main><footer style="padding:17px 30px;background:#f7f9fb;border-top:1px solid #e7edf1;color:#7a8996;font-size:10px">'+track+'You are receiving this business email from AIRVOX Logistics. <a href="'+unsubscribeUrl+'">Unsubscribe</a></footer></div>'+pixel+'</body></html>';
 }
-async function sendOne(env: Env, campaign: any, recipient: string, config: MailConfig, recipientId: string) {
-  const password = await decryptCredential(config.encrypted_password, config.password_iv, env);
-  const conn = await smtpConnect(config, password);
-  const senderName = config.sender_name.replace(/[\r\n]/g, ' ').slice(0, 100);
-  const subject = String(campaign.subject).replace(/[\r\n]/g, ' ').slice(0, 180);
-  const sig = await hmac(recipient.toLowerCase(), env.UNSUBSCRIBE_SECRET || '');
-  const baseUrl = String(campaign.app_base_url || 'https://airvoxlogistics.co.in').replace(/\/$/, '');
-  const unsubscribeUrl = `${baseUrl}/unsubscribe?email=${encodeURIComponent(recipient)}&sig=${sig}`;
-  const trackingSignature = campaign.track_opens ? await hmac(`open:${recipientId}`, env.UNSUBSCRIBE_SECRET || '') : '';
-  const trackingUrl = trackingSignature ? `${baseUrl}/open/${encodeURIComponent(recipientId)}?sig=${trackingSignature}` : '';
-  const trackingNote = trackingUrl ? '\n\nNote: This email includes optional open analytics. Loading images may register an open; email privacy protections can affect accuracy.' : '';
-  const attachmentLine = campaign.attachment_url ? `\n\nDocument / PDF: ${campaign.attachment_url}` : '';
-  const plain = `${campaign.body}${attachmentLine}${trackingNote}\n\nRegards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: ${unsubscribeUrl}`;
-  const html = htmlForEmail(campaign.body, campaign.cta_label, campaign.cta_url, campaign.attachment_url, unsubscribeUrl, trackingUrl);
-  const boundary = `airvox_${crypto.randomUUID().replace(/-/g, '')}`;
-  const message = [
-    `From: ${encodeHeader(senderName)} <${config.sender_address}>`,
-    `To: ${recipient}`,
-    `Subject: ${encodeHeader(subject)}`,
-    `List-Unsubscribe: <${unsubscribeUrl}>`,
-    'List-Unsubscribe-Post: List-Unsubscribe=One-Click',
-    'MIME-Version: 1.0',
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
-    '',
-    `--${boundary}`,
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
-    '',
-    base64Lines(toB64(encoder.encode(plain))),
-    `--${boundary}`,
-    'Content-Type: text/html; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
-    '',
-    base64Lines(toB64(encoder.encode(html))),
-    `--${boundary}--`,
-    '',
-  ].join('\r\n').split('\r\n').map(line => line.startsWith('.') ? `.${line}` : line).join('\r\n');
-  try {
-    await smtpCommand(conn, `MAIL FROM:<${config.sender_address}>`, [250]);
-    await smtpCommand(conn, `RCPT TO:<${recipient}>`, [250, 251]);
-    await smtpCommand(conn, 'DATA', [354]);
-    await conn.writer.write(encoder.encode(`${message.replace(/\r?\n/g, '\r\n')}\r\n.\r\n`));
-    const reply = await smtpReply(conn);
-    if (reply.code !== 250) throw new Error(`SMTP ${reply.code}: ${reply.text.slice(0, 180)}`);
-  } finally { await smtpClose(conn); }
+
+async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,recipientId:string){
+ const found=await env.DB.prepare('SELECT filename,content_type,data FROM campaign_attachments WHERE campaign_id=? AND length(data)>0 ORDER BY created_at ASC').bind(campaign.id).all<any>();
+ const attachments=found.results||[];
+ const password=await decryptCredential(config.encrypted_password,config.password_iv,env);
+ const conn=await smtpConnect(config,password);
+ const senderName=config.sender_name.replace(/[\r\n]/g,' ').slice(0,100),subject=String(campaign.subject).replace(/[\r\n]/g,' ').slice(0,180);
+ const sig=await hmac(recipient.toLowerCase(),env.UNSUBSCRIBE_SECRET||''),baseUrl=String(campaign.app_base_url||'https://airvoxlogistics.co.in').replace(/\/$/,'');
+ const unsubscribeUrl=baseUrl+'/unsubscribe?email='+encodeURIComponent(recipient)+'&sig='+sig;
+ const trackSig=campaign.track_opens?await hmac('open:'+recipientId,env.UNSUBSCRIBE_SECRET||''):'';
+ const trackingUrl=trackSig?baseUrl+'/open/'+encodeURIComponent(recipientId)+'?sig='+trackSig:'';
+ const trackNote=trackingUrl?'\n\nNote: Optional open analytics is enabled. Image loading may register an open; privacy features can affect accuracy.':'';
+ const fileLine=attachments.length?'\n\nFiles attached: '+attachments.map((a:any)=>a.filename).join(', '):'';
+ const linkLine=campaign.attachment_url?'\n\nDocument / catalogue: '+campaign.attachment_url:'';
+ const plain=String(campaign.body)+linkLine+fileLine+trackNote+'\n\nRegards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: '+unsubscribeUrl;
+ const html=htmlForEmail(campaign.body,campaign.cta_label,campaign.cta_url,campaign.attachment_url,unsubscribeUrl,trackingUrl,attachments.map((a:any)=>a.filename));
+ const mixed='airvox_mixed_'+crypto.randomUUID().replace(/-/g,''),alt='airvox_alt_'+crypto.randomUUID().replace(/-/g,'');
+ const lines=[
+  'From: '+encodeHeader(senderName)+' <'+config.sender_address+'>','To: '+recipient,'Subject: '+encodeHeader(subject),
+  'List-Unsubscribe: <'+unsubscribeUrl+'>','List-Unsubscribe-Post: List-Unsubscribe=One-Click','MIME-Version: 1.0',
+  'Content-Type: multipart/mixed; boundary="'+mixed+'"','',
+  '--'+mixed,'Content-Type: multipart/alternative; boundary="'+alt+'"','',
+  '--'+alt,'Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',
+  base64Lines(toB64(encoder.encode(plain))),
+  '--'+alt,'Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',
+  base64Lines(toB64(encoder.encode(html))),'--'+alt+'--'
+ ];
+ for(const a of attachments){
+  const filename=safeAttachmentName(a.filename),ascii=mimeSafeFilename(filename),bytes=blobBytes(a.data);
+  if(!bytes.byteLength)continue;
+  const encoded=encodeURIComponent(filename).replace(/['()]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+  lines.push('--'+mixed,'Content-Type: '+a.content_type+'; name="'+ascii+'"','Content-Disposition: attachment; filename="'+ascii+'"; filename*=UTF-8\'\''+encoded,'Content-Transfer-Encoding: base64','',base64Lines(toB64(bytes)));
+ }
+ lines.push('--'+mixed+'--','');
+ const message=lines.join('\r\n').split('\r\n').map(line=>line.startsWith('.')?'.'+line:line).join('\r\n');
+ try{
+  await smtpCommand(conn,'MAIL FROM:<'+config.sender_address+'>',[250]);
+  await smtpCommand(conn,'RCPT TO:<'+recipient+'>',[250,251]);await smtpCommand(conn,'DATA',[354]);
+  await conn.writer.write(encoder.encode(message.replace(/\r?\n/g,'\r\n')+'\r\n.\r\n'));
+  const reply=await smtpReply(conn);if(reply.code!==250)throw new Error('SMTP '+reply.code+': '+reply.text.slice(0,180));
+ }finally{await smtpClose(conn);}
 }
 
 async function currentUser(request: Request, env: Env): Promise<User | null> {
@@ -427,49 +447,56 @@ async function api(request: Request, env: Env): Promise<Response> {
     const campaign = await env.DB.prepare('SELECT * FROM campaigns WHERE id=?').bind(campaignId).first<any>();
     if (!campaign) return fail('Campaign not found.', 404);
     const recipients = await env.DB.prepare('SELECT id,email,status,error_message,sent_at,first_opened_at FROM recipients WHERE campaign_id=? ORDER BY created_at ASC').bind(campaignId).all();
-    return json({ campaign, recipients: recipients.results });
+    const attachments = await env.DB.prepare('SELECT id,filename,content_type,size_bytes FROM campaign_attachments WHERE campaign_id=? ORDER BY created_at ASC').bind(campaignId).all();
+    return json({ campaign, recipients: recipients.results, attachments: attachments.results });
   }
 
-  if (path === '/campaigns' && method === 'POST') {
-    const input = await body<{ name: string; subject: string; message: string; recipients: string[]; ctaLabel?: string; ctaUrl?: string; attachmentUrl?: string; consentConfirmed: boolean; trackOpens?: boolean }>(request);
-    const name = String(input.name || 'New campaign').trim().slice(0, 100);
-    const subject = String(input.subject || '').trim();
-    const message = String(input.message || '').trim();
-    if (!subject || subject.length > 180 || !message || message.length > 12000) return fail('Add a subject and message (maximum 12,000 characters).');
-    if (!input.consentConfirmed) return fail('Confirm that recipients have permission to receive this message.');
-    if (!Array.isArray(input.recipients)) return fail('Add at least one recipient.');
-    const submitted = input.recipients.map(e => String(e).trim().toLowerCase()).filter(Boolean);
-    if (!submitted.length) return fail('No email addresses were found.');
-    if (submitted.some(email => !validEmail(email))) return fail('One or more email addresses are invalid. Correct them before creating the campaign.');
-    const recipients = [...new Set(submitted)];
-    if (recipients.length > 100) return fail('A campaign can contain at most 100 recipients.');
-    const mail = await settingsRow(env);
-    if (!mail) return fail('Configure a Gmail or Zoho sender in Settings before creating a campaign.', 409);
-    if (!env.UNSUBSCRIBE_SECRET || env.UNSUBSCRIBE_SECRET.length < 32) return fail('UNSUBSCRIBE_SECRET is not configured on the server.', 503);
-    const active = await env.DB.prepare('SELECT COUNT(*) AS count FROM campaigns WHERE status IN (\'queued\',\'sending\')').first<any>();
-    if ((active?.count || 0) >= 5) return fail('Please wait for an active campaign to finish before creating another.', 429);
-    const suppressedRows = await env.DB.prepare(`SELECT email FROM suppression_list WHERE email IN (${recipients.map(() => '?').join(',')})`).bind(...recipients).all<any>();
-    const suppressed = new Set(suppressedRows.results.map((r: any) => r.email.toLowerCase()));
-    const allowed = recipients.filter(email => !suppressed.has(email));
-    if (!allowed.length) return fail('All submitted addresses are on the suppression list.');
-    const campaignId = id();
-    const cleanUrl = input.ctaUrl ? String(input.ctaUrl).trim() : '';
-    const attachmentUrl = input.attachmentUrl ? String(input.attachmentUrl).trim() : '';
-    if (cleanUrl && !/^https:\/\//i.test(cleanUrl)) return fail('CTA link must start with https://.');
-    if (attachmentUrl && !/^https:\/\//i.test(attachmentUrl)) return fail('Document link must start with https://.');
-    const createdAt = now();
-    await env.DB.prepare('INSERT INTO campaigns(id,name,subject,body,cta_label,cta_url,attachment_url,status,total_recipients,created_by,created_at,consent_confirmed,app_base_url,track_opens) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?)').bind(campaignId, name, subject, message, String(input.ctaLabel || '').slice(0, 80) || null, cleanUrl || null, attachmentUrl || null, 'queued', allowed.length, user.id, createdAt, url.origin, input.trackOpens ? 1 : 0).run();
-    const statements = allowed.map(email => env.DB.prepare('INSERT INTO recipients(id,campaign_id,email,status,created_at) VALUES(?,?,?,?,?)').bind(id(), campaignId, email, 'pending', createdAt));
-    await env.DB.batch(statements);
-    try {
-      await env.EMAIL_QUEUE.send({ campaignId });
-    } catch {
-      await env.DB.prepare("UPDATE campaigns SET status='failed',completed_at=? WHERE id=?").bind(now(), campaignId).run();
-      await env.DB.prepare("UPDATE recipients SET status='failed',error_message='The email queue could not accept this campaign. No messages were sent.' WHERE campaign_id=? AND status='pending'").bind(campaignId).run();
-      await env.DB.prepare('UPDATE campaigns SET failed_count=total_recipients WHERE id=?').bind(campaignId).run();
-      return fail('The campaign could not be queued. No emails were sent; please try again later.', 503);
-    }
-    return json({ campaignId, total: allowed.length, suppressed: recipients.length - allowed.length }, 201);
+  if(path==='/campaigns'&&method==='POST'){
+   const form=await request.formData();let parsed:unknown=[];
+   try{parsed=JSON.parse(String(form.get('recipients')||'[]'));}catch{return fail('Recipient list is not valid.');}
+   const input={name:String(form.get('name')||''),subject:String(form.get('subject')||''),message:String(form.get('message')||''),recipients:parsed,ctaLabel:String(form.get('ctaLabel')||''),ctaUrl:String(form.get('ctaUrl')||''),attachmentUrl:String(form.get('attachmentUrl')||''),consentConfirmed:String(form.get('consentConfirmed')||'')==='true',trackOpens:String(form.get('trackOpens')||'')==='true'};
+   const files=form.getAll('attachments').filter((x):x is File=>x instanceof File&&x.size>0);
+   if(files.length>4)return fail('A campaign can have at most 4 attachments.');
+   if(files.reduce((s,f)=>s+f.size,0)>MAX_CAMPAIGN_ATTACHMENT_BYTES)return fail('Attachments together must stay under 4 MB.');
+   const upload:Array<{id:string;filename:string;contentType:string;size:number;data:Uint8Array}>=[];
+   for(const file of files){
+    if(file.size>MAX_SINGLE_ATTACHMENT_BYTES)return fail(safeAttachmentName(file.name)+' is larger than 1.5 MB.');
+    const filename=safeAttachmentName(file.name),contentType=attachmentMimeType(filename);
+    if(!contentType)return fail('Unsupported file type. Use PDF, images, Word, Excel, CSV or TXT.');
+    upload.push({id:id(),filename,contentType,size:file.size,data:new Uint8Array(await file.arrayBuffer())});
+   }
+   const name=String(input.name||'New campaign').trim().slice(0,100),subject=String(input.subject||'').trim(),message=String(input.message||'').trim();
+   if(!subject||subject.length>180||!message||message.length>12000)return fail('Add a subject and message (maximum 12,000 characters).');
+   if(!input.consentConfirmed)return fail('Confirm that recipients have permission to receive this message.');
+   if(!Array.isArray(input.recipients))return fail('Add at least one recipient.');
+   const submitted=input.recipients.map(e=>String(e).trim().toLowerCase()).filter(Boolean);
+   if(!submitted.length)return fail('No email addresses were found.');
+   if(submitted.some(e=>!validEmail(e)))return fail('One or more email addresses are invalid.');
+   const recipients=[...new Set(submitted)];if(recipients.length>100)return fail('A campaign can contain at most 100 recipients.');
+   const mail=await settingsRow(env);if(!mail)return fail('Configure a Gmail or Zoho sender in Settings before creating a campaign.',409);
+   if(!env.UNSUBSCRIBE_SECRET||env.UNSUBSCRIBE_SECRET.length<32)return fail('UNSUBSCRIBE_SECRET is not configured on the server.',503);
+   const active=await env.DB.prepare("SELECT COUNT(*) AS count FROM campaigns WHERE status IN ('queued','sending')").first<any>();
+   if((active?.count||0)>=5)return fail('Please wait for an active campaign to finish before creating another.',429);
+   const suppressedRows=await env.DB.prepare('SELECT email FROM suppression_list WHERE email IN ('+recipients.map(()=>'?').join(',')+')').bind(...recipients).all<any>();
+   const suppressed=new Set(suppressedRows.results.map((r:any)=>r.email.toLowerCase())),allowed=recipients.filter(e=>!suppressed.has(e));
+   if(!allowed.length)return fail('All submitted addresses are on the suppression list.');
+   const campaignId=id(),ctaUrl=input.ctaUrl?String(input.ctaUrl).trim():'',attachmentUrl=input.attachmentUrl?String(input.attachmentUrl).trim():'',createdAt=now();
+   if(ctaUrl&&!/^https:\/\//i.test(ctaUrl))return fail('CTA link must start with https://.');
+   if(attachmentUrl&&!/^https:\/\//i.test(attachmentUrl))return fail('Document link must start with https://.');
+   await env.DB.prepare('INSERT INTO campaigns(id,name,subject,body,cta_label,cta_url,attachment_url,status,total_recipients,created_by,created_at,consent_confirmed,app_base_url,track_opens) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?)').bind(campaignId,name,subject,message,String(input.ctaLabel||'').slice(0,80)||null,ctaUrl||null,attachmentUrl||null,'queued',allowed.length,user.id,createdAt,url.origin,input.trackOpens?1:0).run();
+   const recipientsSql=allowed.map(email=>env.DB.prepare('INSERT INTO recipients(id,campaign_id,email,status,created_at) VALUES(?,?,?,?,?)').bind(id(),campaignId,email,'pending',createdAt));
+   const filesSql=upload.map(f=>env.DB.prepare('INSERT INTO campaign_attachments(id,campaign_id,filename,content_type,size_bytes,data,created_at) VALUES(?,?,?,?,?,?,?)').bind(f.id,campaignId,f.filename,f.contentType,f.size,f.data,createdAt));
+   try{await env.DB.batch([...recipientsSql,...filesSql]);}
+   catch{await env.DB.prepare('DELETE FROM campaigns WHERE id=?').bind(campaignId).run();return fail('Campaign storage failed. No emails were queued.',503);}
+   try{await env.EMAIL_QUEUE.send({campaignId});}
+   catch{
+    await env.DB.prepare("UPDATE campaigns SET status='failed',completed_at=? WHERE id=?").bind(now(),campaignId).run();
+    await env.DB.prepare("UPDATE recipients SET status='failed',error_message='The email queue could not accept this campaign. No messages were sent.' WHERE campaign_id=? AND status='pending'").bind(campaignId).run();
+    await env.DB.prepare('UPDATE campaigns SET failed_count=total_recipients WHERE id=?').bind(campaignId).run();
+    await env.DB.prepare("UPDATE campaign_attachments SET data=X'' WHERE campaign_id=?").bind(campaignId).run();
+    return fail('The campaign could not be queued. No emails were sent.',503);
+   }
+   return json({campaignId,total:allowed.length,suppressed:recipients.length-allowed.length,attachments:upload.length},201);
   }
 
   if ((path === '/settings' || path === '/settings/test') && user.role !== 'admin') return fail('Only administrators can manage email settings.', 403);
@@ -572,6 +599,7 @@ async function consumeQueue(batch: MessageBatch<{ campaignId: string }>, env: En
     const next = await env.DB.prepare('SELECT id,email FROM recipients WHERE campaign_id=? AND status=\'pending\' ORDER BY created_at ASC LIMIT 1').bind(campaignId).first<any>();
     if (!next) {
       await env.DB.prepare('UPDATE campaigns SET status=\'completed\',completed_at=? WHERE id=?').bind(now(), campaignId).run();
+      await env.DB.prepare("UPDATE campaign_attachments SET data=X'' WHERE campaign_id=?").bind(campaignId).run();
       message.ack(); continue;
     }
     const claimed = await env.DB.prepare('UPDATE recipients SET status=\'sending\' WHERE id=? AND status=\'pending\'').bind(next.id).run();
@@ -589,7 +617,10 @@ async function consumeQueue(batch: MessageBatch<{ campaignId: string }>, env: En
     }
     const remaining = await env.DB.prepare('SELECT COUNT(*) AS count FROM recipients WHERE campaign_id=? AND status=\'pending\'').bind(campaignId).first<any>();
     if ((remaining?.count || 0) > 0) await env.EMAIL_QUEUE.send({ campaignId }, { delaySeconds: 1 });
-    else await env.DB.prepare('UPDATE campaigns SET status=\'completed\',completed_at=? WHERE id=?').bind(now(), campaignId).run();
+    else {
+      await env.DB.prepare('UPDATE campaigns SET status=\'completed\',completed_at=? WHERE id=?').bind(now(), campaignId).run();
+      await env.DB.prepare("UPDATE campaign_attachments SET data=X'' WHERE campaign_id=?").bind(campaignId).run();
+    }
     message.ack();
   }
 }
