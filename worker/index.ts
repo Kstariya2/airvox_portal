@@ -524,7 +524,7 @@ async function testSmtp(config: MailConfig, password: string) {
 }
 async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,recipientId:string){
  const attachments=await loadCampaignFiles(env,campaign.id),profile=await loadBrandProfile(env);
- if(!profile)throw new Error('The AIRVOX company-profile PDF is missing. Upload it in Email Settings.');
+ if(!profile)throw new Error('The Airvox Logistics company-profile PDF is missing. Upload it in Email Settings.');
  attachments.push(profile);
  const total=attachments.reduce((sum:number,item:any)=>sum+Number(item.size_bytes||item.data?.byteLength||0),0);
  if(total>attachmentBudget(config.provider))throw new Error('Attachments exceed the safe size for this email provider. Reduce the files and retry.');
@@ -942,7 +942,7 @@ async function api(request: Request, env: Env): Promise<Response> {
    const files=form.getAll('attachments').filter((x):x is File=>x instanceof File&&x.size>0);
    if(files.length>4)return fail('A campaign can have at most 4 optional attachments.');
    const profileMeta=await env.DB.prepare("SELECT size_bytes FROM brand_assets WHERE asset_type='company_profile_pdf' ORDER BY created_at DESC LIMIT 1").first<any>();
-   if(!profileMeta)return fail('Upload the AIRVOX company-profile PDF in Email Settings before sending campaigns.',409);
+   if(!profileMeta)return fail('Upload the Airvox Logistics company-profile PDF in Email Settings before sending campaigns.',409);
    const mailForBudget=await settingsRow(env),rawBudget=attachmentBudget(mailForBudget?.provider||'gmail');
    const customBytes=files.reduce((sum,f)=>sum+f.size,0);
    if(customBytes+Number(profileMeta.size_bytes||0)>rawBudget)return fail('The permanent profile is always attached. Keep all files within '+Math.floor(rawBudget/1048576)+' MB total for this email provider.');
