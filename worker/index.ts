@@ -157,7 +157,15 @@ async function loadAirvoxLogo():Promise<Uint8Array|null>{
  try{const r=await fetch(AIRVOX_LOGO_URL);if(!r.ok)return null;const t=(r.headers.get('content-type')||'').toLowerCase();if(!t.includes('image/png'))return null;const b=new Uint8Array(await r.arrayBuffer());if(!b.length||b.length>512*1024)return null;logoCache=b;logoCacheAt=Date.now();return b;}catch{return null;}
 }
 function stripAirvoxSignoff(value:string){
- return String(value||'').replace(/\\n{0,2}(?:regards|kind regards|best regards|sincerely|thanks)[,!]?\\s*\\n\\s*AIRVOX(?: Logistics)?(?: Team)?\\s*$/i,'').trim();
+ const newline=String.fromCharCode(10);
+ const lines=String(value||'').replace(String.fromCharCode(13),'').split(newline);
+ while(lines.length&&!lines[lines.length-1].trim())lines.pop();
+ if(lines.length&&/^AIRVOX(?: Logistics)?(?: Team)?$/i.test(lines[lines.length-1].trim())){
+  lines.pop();
+  while(lines.length&&!lines[lines.length-1].trim())lines.pop();
+  if(lines.length&&/^(?:regards|kind regards|best regards|sincerely|thanks)[,!]?$/i.test(lines[lines.length-1].trim()))lines.pop();
+ }
+ return lines.join(newline).trim();
 }
 
 function getHost(host: string) {
@@ -225,7 +233,7 @@ async function testSmtp(config: MailConfig, password: string) {
   finally { await smtpClose(conn); }
 }
 function htmlForEmail(bodyText:string,ctaLabel:string|null,ctaUrl:string|null,attachmentUrl:string|null,unsubscribeUrl:string,trackingPixelUrl='',attachmentNames:string[]=[],logoSrc='https://airvoxlogistics.co.in/assets/logo_hq.png'){
- const text=escapeHtml(stripAirvoxSignoff(bodyText)).replace(/\\r?\\n/g,'<br>');
+ const text=escapeHtml(stripAirvoxSignoff(bodyText)).replace(/\r?\n/g,'<br>');
  const cta=ctaLabel&&ctaUrl?'<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:24px 0"><tr><td bgcolor="#f26742" style="border-radius:7px"><a href="'+escapeHtml(ctaUrl)+'" style="display:inline-block;padding:13px 21px;color:#fff;text-decoration:none;font-size:13px;font-weight:bold">'+escapeHtml(ctaLabel)+' &nbsp;&#8599;</a></td></tr></table>':'';
  const doc=attachmentUrl?'<p><a href="'+escapeHtml(attachmentUrl)+'" style="color:#e85e32;font-weight:bold;text-decoration:none">View online catalogue &#8599;</a></p>':'';
  const files=attachmentNames.length?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:20px 0;background:#f4f7fa;border:1px solid #e2e9ef"><tr><td style="padding:12px 15px;color:#102b43;font-size:11px;font-weight:bold">DOCUMENTS INCLUDED</td></tr><tr><td style="padding:0 15px 13px;color:#556b7b;font-size:11px;line-height:1.8">'+attachmentNames.map(n=>'&#8226; '+escapeHtml(n)).join('<br>')+'</td></tr></table>':'';
@@ -253,13 +261,14 @@ async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,r
  if(total>attachmentBudget(config.provider))throw new Error('Attachments exceed the safe size for this email provider. Reduce the files and retry.');
  const logo=await loadAirvoxLogo(),logoSrc=logo?'cid:airvox-logo':AIRVOX_LOGO_URL;
  const password=await decryptCredential(config.encrypted_password,config.password_iv,env),conn=await smtpConnect(config,password);
- const senderName=config.sender_name.replace(/[\\r\\n]/g,' ').slice(0,100),subject=String(campaign.subject).replace(/[\\r\\n]/g,' ').slice(0,180);
- const sig=await hmac(recipient.toLowerCase(),env.UNSUBSCRIBE_SECRET||''),baseUrl=String(campaign.app_base_url||'https://airvoxlogistics.co.in').replace(/\\/$/,'');
+ const senderName=config.sender_name.replace(/[\r\n]/g,' ').slice(0,100),subject=String(campaign.subject).replace(/[\r\n]/g,' ').slice(0,180);
+ const sig=await hmac(recipient.toLowerCase(),env.UNSUBSCRIBE_SECRET||'');
+ let baseUrl=String(campaign.app_base_url||'https://airvoxlogistics.co.in');if(baseUrl.endsWith('/'))baseUrl=baseUrl.slice(0,-1);
  const unsubscribeUrl=baseUrl+'/unsubscribe?email='+encodeURIComponent(recipient)+'&sig='+sig;
  const trackingSig=campaign.track_opens?await hmac('open:'+recipientId,env.UNSUBSCRIBE_SECRET||''):'';
  const trackingUrl=trackingSig?baseUrl+'/open/'+encodeURIComponent(recipientId)+'?sig='+trackingSig:'';
  const names=attachments.map((item:any)=>item.filename);
- const plain=stripAirvoxSignoff(String(campaign.body))+(campaign.attachment_url?'\\n\\nOnline catalogue: '+campaign.attachment_url:'')+'\\n\\nDocuments attached: '+names.join(', ')+'\\n\\nKind regards,\\nAIRVOX Logistics Team\\nhttps://airvoxlogistics.co.in\\n+91 93110 60756\\n\\nUnsubscribe: '+unsubscribeUrl;
+ const plain=stripAirvoxSignoff(String(campaign.body))+(campaign.attachment_url?'\n\nOnline catalogue: '+campaign.attachment_url:'')+'\n\nDocuments attached: '+names.join(', ')+'\n\nKind regards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in\n+91 93110 60756\n\nUnsubscribe: '+unsubscribeUrl;
  const html=htmlForEmail(campaign.body,campaign.cta_label,campaign.cta_url,campaign.attachment_url,unsubscribeUrl,trackingUrl,names,logoSrc);
  const mixed='airvox_mixed_'+crypto.randomUUID().replace(/-/g,''),related='airvox_related_'+crypto.randomUUID().replace(/-/g,''),alt='airvox_alt_'+crypto.randomUUID().replace(/-/g,'');
  const lines=['From: '+encodeHeader(senderName)+' <'+config.sender_address+'>','To: '+recipient,'Subject: '+encodeHeader(subject),'List-Unsubscribe: <'+unsubscribeUrl+'>','List-Unsubscribe-Post: List-Unsubscribe=One-Click','MIME-Version: 1.0','Content-Type: multipart/mixed; boundary="'+mixed+'"','',
@@ -276,10 +285,15 @@ async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,r
   lines.push('--'+mixed,'Content-Type: '+item.content_type+'; name="'+ascii+'"','Content-Disposition: attachment; filename="'+ascii+'"; filename*=UTF-8\'\''+encoded,'Content-Transfer-Encoding: base64','',base64Lines(toB64(bytes)));
  }
  lines.push('--'+mixed+'--','');
- const message=lines.join('\\r\\n').split('\\r\\n').map(line=>line.startsWith('.')?'.'+line:line).join('\\r\\n');
+ const message=lines.join('\r\n').split('\r\n').map(line=>line.startsWith('.')?'.'+line:line).join('\r\n');
  if(encoder.encode(message).byteLength>MAX_EMAIL_MESSAGE_BYTES)throw new Error('The encoded message is over the 24 MB delivery safety cap. Reduce the attachments.');
- try{await smtpCommand(conn,'MAIL FROM:<'+config.sender_address+'>',[250]);await smtpCommand(conn,'RCPT TO:<'+recipient+'>',[250,251]);await smtpCommand(conn,'DATA',[354]);await conn.writer.write(encoder.encode(message.replace(/\\r?\\n/g,'\\r\\n')+'\\r\\n.\\r\\n'));const reply=await smtpReply(conn);if(reply.code!==250)throw new Error('SMTP '+reply.code+': '+reply.text.slice(0,180));}
- finally{await smtpClose(conn);}
+ try{
+  await smtpCommand(conn,'MAIL FROM:<'+config.sender_address+'>',[250]);
+  await smtpCommand(conn,'RCPT TO:<'+recipient+'>',[250,251]);
+  await smtpCommand(conn,'DATA',[354]);
+  await conn.writer.write(encoder.encode(message.replace(/\r?\n/g,'\r\n')+'\r\n.\r\n'));
+  const reply=await smtpReply(conn);if(reply.code!==250)throw new Error('SMTP '+reply.code+': '+reply.text.slice(0,180));
+ }finally{await smtpClose(conn);}
 }
 
 async function currentUser(request: Request, env: Env): Promise<User | null> {
