@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101c32">
+  <title>AIRVOX | Business Portal</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <a class="brand" href="#" data-page="overview"><span class="brand-mark">A</span><span><b>AIRVOX</b><small>BUSINESS PORTAL</small></span></a>
+      <div class="side-label">WORKSPACE</div>
+      <button class="nav active" data-page="overview"><span>▦</span> Overview</button>
+      <button class="nav" data-page="outreach"><span>✉</span> Email outreach</button>
+      <button class="nav" data-page="campaigns"><span>▤</span> Campaign history</button>
+      <div class="side-label settings-label">MANAGE</div>
+      <button class="nav" data-page="settings"><span>⚙</span> Settings</button>
+      <div class="sidebar-bottom"><div class="status-dot"></div><div><b>Portal interface</b><small>Frontend is online</small></div></div>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <button class="mobile-menu" id="mobileMenu" aria-label="Open menu">☰</button>
+        <div><div class="eyebrow">AIRVOX LOGISTICS / OPERATIONS</div><h1 id="pageTitle">Overview</h1></div>
+        <div class="top-right"><span class="live-chip"><i></i> WEBSITE ONLINE</span><div class="avatar">A</div></div>
+      </header>
+      <section id="content" class="content"></section>
+      <footer>© <span id="year"></span> AIRVOX Logistics <span>·</span> Business Portal</footer>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
