@@ -520,3 +520,19 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .ai-orbit { flex-basis:52px; width:52px; height:52px; font-size:22px; }
   .stat { padding-right:9px; padding-left:9px; }
 }
+
+
+/* AIRVOX branded email preview and automatic brochure upload */
+.brand-assets-panel { margin-top:16px; }
+.email-preview-head { padding:14px 14px 0; border-top:3px solid #f26742; background:#081d31; color:#fff; }
+.email-preview-brand { display:flex; align-items:center; justify-content:space-between; gap:9px; padding-bottom:10px; }
+.email-preview-brand img { display:block; width:88px; max-width:42%; height:auto; padding:3px; border-radius:5px; background:#fff; }
+.email-preview-brand span { color:#ff9a78; font-size:7px; font-weight:900; letter-spacing:.8px; text-align:right; }
+.email-preview-flight { display:flex; justify-content:space-between; align-items:center; gap:7px; padding:13px 12px; border-radius:7px 7px 0 0; background:#0c2943; }
+.email-preview-flight small { display:block; margin-bottom:5px; color:#ff9a78; font-size:7px; letter-spacing:1px; }
+.email-preview-flight b { display:block; color:#fff; font-size:19px; line-height:1.12; }
+.email-preview-flight em { color:#ff8a5f; font-style:normal; }
+.email-preview-flight span { display:block; margin-top:6px; color:#c2d0da; font-size:8px; }
+.email-preview-flight strong { color:#ff7a49; font-size:35px; }
+.email-preview-services { padding:9px 13px; color:#52687a; background:#f4f7fa; font-size:7px; font-weight:900; line-height:1.8; }
+.email-preview-files { margin:11px 13px; padding:9px; border:1px solid #e1e9ef; border-radius:7px; color:#4c6579; background:#f5f8fa; font-size:8px; overflow-wrap:anywhere; }

@@ -104,8 +104,14 @@ const ATTACHMENT_MIME_TYPES: Record<string,string> = {
  xls:'application/vnd.ms-excel',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
  csv:'text/csv',txt:'text/plain'
 };
-const MAX_CAMPAIGN_ATTACHMENT_BYTES=4*1024*1024;
-const MAX_SINGLE_ATTACHMENT_BYTES=1536*1024;
+const MAX_EMAIL_MESSAGE_BYTES = 24 * 1024 * 1024;
+const GMAIL_RAW_ATTACHMENT_BUDGET = 17 * 1024 * 1024;
+const ZOHO_RAW_ATTACHMENT_BUDGET = 14 * 1024 * 1024;
+const MAX_SINGLE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_PROFILE_PDF_BYTES = 12 * 1024 * 1024;
+const D1_BLOB_CHUNK_BYTES = 1024 * 1024;
+const AIRVOX_LOGO_URL = 'https://airvoxlogistics.co.in/assets/logo_hq.png';
+function attachmentBudget(provider:string) { return provider === 'zoho' ? ZOHO_RAW_ATTACHMENT_BUDGET : GMAIL_RAW_ATTACHMENT_BUDGET; }
 function safeAttachmentName(value:string){
  const name=String(value||'attachment').replace(/\\/g,'/').split('/').pop()||'attachment';
  return name.replace(/\r/g,'_').replace(/\n/g,'_').replace(/\0/g,'_').slice(0,120);
@@ -117,6 +123,42 @@ function blobBytes(value:unknown):Uint8Array{
  return new Uint8Array();
 }
 function mimeSafeFilename(value:string){return safeAttachmentName(value).replace(/[^\x20-\x7E]/g,'_').replace(/["\\;]/g,'_');}
+
+function chunkRowsToBytes(rows:any[],expectedSize:number):Uint8Array {
+ const parts=(rows||[]).map((row:any)=>blobBytes(row.data)).filter((x:Uint8Array)=>x.byteLength);
+ const total=parts.reduce((n:number,x:Uint8Array)=>n+x.byteLength,0);
+ if(total!==expectedSize)throw new Error('Stored file data is incomplete. Please re-upload the file.');
+ const out=new Uint8Array(expectedSize);let offset=0;
+ for(const part of parts){out.set(part,offset);offset+=part.byteLength;}
+ return out;
+}
+async function loadCampaignFiles(env:Env,campaignId:string) {
+ const result=await env.DB.prepare('SELECT id,filename,content_type,size_bytes,data FROM campaign_attachments WHERE campaign_id=? ORDER BY created_at ASC').bind(campaignId).all<any>();
+ const files:any[]=[];
+ for(const row of (result.results||[])){
+  let data=blobBytes(row.data);
+  if(!data.byteLength){
+   const chunks=await env.DB.prepare('SELECT data FROM campaign_attachment_chunks WHERE attachment_id=? ORDER BY chunk_index ASC').bind(row.id).all<any>();
+   data=chunkRowsToBytes(chunks.results||[],Number(row.size_bytes));
+  }
+  files.push({filename:safeAttachmentName(row.filename),content_type:row.content_type,size_bytes:Number(row.size_bytes),data});
+ }
+ return files;
+}
+async function loadBrandProfile(env:Env) {
+ const row=await env.DB.prepare("SELECT id,size_bytes FROM brand_assets WHERE asset_type='company_profile_pdf' ORDER BY created_at DESC LIMIT 1").first<any>();
+ if(!row)return null;
+ const chunks=await env.DB.prepare('SELECT data FROM brand_asset_chunks WHERE asset_id=? ORDER BY chunk_index ASC').bind(row.id).all<any>();
+ return {filename:'AIRVOX-Company-Profile.pdf',content_type:'application/pdf',size_bytes:Number(row.size_bytes),data:chunkRowsToBytes(chunks.results||[],Number(row.size_bytes))};
+}
+let logoCache:Uint8Array|null=null,logoCacheAt=0;
+async function loadAirvoxLogo():Promise<Uint8Array|null>{
+ if(logoCache&&Date.now()-logoCacheAt<21600000)return logoCache;
+ try{const r=await fetch(AIRVOX_LOGO_URL);if(!r.ok)return null;const t=(r.headers.get('content-type')||'').toLowerCase();if(!t.includes('image/png'))return null;const b=new Uint8Array(await r.arrayBuffer());if(!b.length||b.length>512*1024)return null;logoCache=b;logoCacheAt=Date.now();return b;}catch{return null;}
+}
+function stripAirvoxSignoff(value:string){
+ return String(value||'').replace(/\\n{0,2}(?:regards|kind regards|best regards|sincerely|thanks)[,!]?\\s*\\n\\s*AIRVOX(?: Logistics)?(?: Team)?\\s*$/i,'').trim();
+}
 
 function getHost(host: string) {
   const allowed = ['smtp.gmail.com', 'smtp.zoho.com', 'smtp.zoho.in', 'smtp.zoho.eu', 'smtppro.zoho.com', 'smtppro.zoho.in', 'smtppro.zoho.eu'];
@@ -182,56 +224,62 @@ async function testSmtp(config: MailConfig, password: string) {
   try { await smtpCommand(conn, 'NOOP', [250]); }
   finally { await smtpClose(conn); }
 }
-function htmlForEmail(bodyText:string,ctaLabel:string|null,ctaUrl:string|null,attachmentUrl:string|null,unsubscribeUrl:string,trackingPixelUrl='',attachmentNames:string[]=[]){
- const text=escapeHtml(bodyText).replace(/\r?\n/g,'<br>');
- const cta=ctaLabel&&ctaUrl?'<p style="margin:26px 0"><a href="'+escapeHtml(ctaUrl)+'" style="display:inline-block;background:#f26742;color:#fff;padding:13px 21px;border-radius:7px;text-decoration:none;font-weight:700">'+escapeHtml(ctaLabel)+'</a></p>':'';
- const doc=attachmentUrl?'<p><a href="'+escapeHtml(attachmentUrl)+'" style="color:#176fc2">View document / catalogue</a></p>':'';
- const files=attachmentNames.length?'<div style="margin:20px 0;padding:13px;border:1px solid #e2eaf0;border-radius:8px;background:#f7f9fb"><b>Files attached</b><ul>'+attachmentNames.map(n=>'<li>'+escapeHtml(n)+'</li>').join('')+'</ul></div>':'';
- const track=trackingPixelUrl?'<p>Optional open analytics is enabled. Image loading may register an open; privacy protections can affect accuracy.</p>':'';
- const pixel=trackingPixelUrl?'<img src="'+escapeHtml(trackingPixelUrl)+'" width="1" height="1" alt="">':'';
- return '<!doctype html><html><body style="margin:0;padding:24px 10px;background:#f2f5f8;font-family:Arial,sans-serif;color:#26394c"><div style="max-width:640px;margin:0 auto;background:#fff;border:1px solid #e0e7ed;border-radius:12px;overflow:hidden"><div style="height:5px;background:#f26742"></div><header style="padding:24px 30px;background:#0b1d31;color:#fff"><b style="font-size:22px;letter-spacing:3px">AIRVOX</b><div style="margin-top:4px;color:#ff9b7d;font-size:9px;letter-spacing:2px">LOGISTICS · GLOBAL FREIGHT NETWORK</div></header><main style="padding:30px;line-height:1.8;font-size:14px;color:#3d5063">'+text+cta+doc+files+'<p style="margin-top:28px;padding-top:18px;border-top:1px solid #edf1f4">Regards,<br><b style="color:#17354d">AIRVOX Logistics Team</b><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></p></main><footer style="padding:17px 30px;background:#f7f9fb;border-top:1px solid #e7edf1;color:#7a8996;font-size:10px">'+track+'You are receiving this business email from AIRVOX Logistics. <a href="'+unsubscribeUrl+'">Unsubscribe</a></footer></div>'+pixel+'</body></html>';
+function htmlForEmail(bodyText:string,ctaLabel:string|null,ctaUrl:string|null,attachmentUrl:string|null,unsubscribeUrl:string,trackingPixelUrl='',attachmentNames:string[]=[],logoSrc='https://airvoxlogistics.co.in/assets/logo_hq.png'){
+ const text=escapeHtml(stripAirvoxSignoff(bodyText)).replace(/\\r?\\n/g,'<br>');
+ const cta=ctaLabel&&ctaUrl?'<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:24px 0"><tr><td bgcolor="#f26742" style="border-radius:7px"><a href="'+escapeHtml(ctaUrl)+'" style="display:inline-block;padding:13px 21px;color:#fff;text-decoration:none;font-size:13px;font-weight:bold">'+escapeHtml(ctaLabel)+' &nbsp;&#8599;</a></td></tr></table>':'';
+ const doc=attachmentUrl?'<p><a href="'+escapeHtml(attachmentUrl)+'" style="color:#e85e32;font-weight:bold;text-decoration:none">View online catalogue &#8599;</a></p>':'';
+ const files=attachmentNames.length?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:20px 0;background:#f4f7fa;border:1px solid #e2e9ef"><tr><td style="padding:12px 15px;color:#102b43;font-size:11px;font-weight:bold">DOCUMENTS INCLUDED</td></tr><tr><td style="padding:0 15px 13px;color:#556b7b;font-size:11px;line-height:1.8">'+attachmentNames.map(n=>'&#8226; '+escapeHtml(n)).join('<br>')+'</td></tr></table>':'';
+ const tracking=trackingPixelUrl?'<p style="margin:9px 0 0;color:#9aa7b2;font-size:9px">Optional open analytics is enabled. Image loading may register an open; privacy settings can affect accuracy.</p>':'';
+ const pixel=trackingPixelUrl?'<img src="'+escapeHtml(trackingPixelUrl)+'" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">':'';
+ const services=['AIR FREIGHT','OCEAN FREIGHT','LAND TRANSPORT','CUSTOMS','WAREHOUSING'].map(x=>'<span style="display:inline-block;margin:3px 4px 3px 0;padding:6px 8px;background:#edf3f7;color:#17334a;font-size:8px;font-weight:bold">'+x+'</span>').join('');
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:0;background:#eef2f5;font-family:Arial,Helvetica,sans-serif;color:#24394d">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#eef2f5" style="padding:22px 9px;background:#eef2f5"><tr><td align="center">
+<table role="presentation" width="640" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:640px;background:#fff;border-collapse:separate;border-spacing:0;border-radius:13px;overflow:hidden">
+<tr><td height="6" bgcolor="#f26742" style="height:6px;background:#f26742;font-size:0">&nbsp;</td></tr>
+<tr><td bgcolor="#081d31" style="padding:18px 25px;background:#081d31"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td width="145"><img src="${escapeHtml(logoSrc)}" alt="AIRVOX Logistics" width="132" style="display:block;width:132px;max-width:100%;height:auto;border:0;background:#fff;border-radius:5px"></td><td align="right"><div style="color:#ff9a78;font-size:9px;font-weight:bold;letter-spacing:1.4px">LOGISTICS · GLOBAL FREIGHT NETWORK</div><div style="margin-top:7px;color:#a8bdcc;font-size:9px">INDIA &nbsp;|&nbsp; WORLDWIDE</div></td></tr></table></td></tr>
+<tr><td bgcolor="#0c2943" style="padding:24px 26px 20px;background:#0c2943"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td><div style="color:#ff9a78;font-size:9px;font-weight:bold;letter-spacing:2px">MOVE BUSINESS FORWARD</div><div style="margin-top:8px;color:#fff;font-size:28px;line-height:1.14;font-weight:bold">Your cargo.<br><span style="color:#ff8a5f">Our priority.</span></div><div style="margin-top:10px;color:#c2d0da;font-size:12px;line-height:1.6">Reliable freight and supply-chain solutions, built around your business.</div></td><td width="92" align="right"><div style="color:#ff7a49;font-size:50px;line-height:1">&#9992;</div><div style="margin-top:8px;color:#88a0b2;font-size:8px;font-weight:bold">AIR · SEA · LAND</div></td></tr></table><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:22px"><tr><td style="border-top:2px dashed #f26742;font-size:0">&nbsp;</td><td width="22" align="right" style="color:#ff8a5f;font-size:16px">&#10148;</td></tr></table></td></tr>
+<tr><td style="padding:26px 26px 8px;color:#33495d;font-size:14px;line-height:1.8">${text||'Hello,'}${cta}${doc}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:23px"><tr><td style="padding-top:16px;border-top:1px solid #e8edf1"><div style="color:#102b43;font-size:10px;font-weight:bold">A CONNECTED LOGISTICS PARTNER</div><div style="margin-top:8px">${services}</div></td></tr></table>
+${files}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:23px"><tr><td style="padding-top:16px;border-top:1px solid #e8edf1;color:#576d7e;font-size:12px;line-height:1.8">Kind regards,<br><b style="color:#102b43;font-size:14px">AIRVOX Logistics Team</b><br><a href="https://airvoxlogistics.co.in" style="color:#e85e32;text-decoration:none;font-weight:bold">airvoxlogistics.co.in</a><br><span style="color:#82919c;font-size:10px">+91 93110 60756 &nbsp;·&nbsp; New Delhi, India</span></td></tr></table></td></tr>
+<tr><td bgcolor="#081d31" style="padding:17px 25px;background:#081d31;color:#aabac7;font-size:10px;line-height:1.7"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td>AIRVOX LOGISTICS<br><span style="color:#728da2">Freight forwarding · Supply-chain solutions</span></td><td align="right"><a href="${escapeHtml(unsubscribeUrl)}" style="color:#ff9a78;text-decoration:underline">Unsubscribe</a></td></tr></table>${tracking}</td></tr></table></td></tr></table>${pixel}</body></html>`;
 }
 
 async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,recipientId:string){
- const found=await env.DB.prepare('SELECT filename,content_type,data FROM campaign_attachments WHERE campaign_id=? AND length(data)>0 ORDER BY created_at ASC').bind(campaign.id).all<any>();
- const attachments=found.results||[];
- const password=await decryptCredential(config.encrypted_password,config.password_iv,env);
- const conn=await smtpConnect(config,password);
- const senderName=config.sender_name.replace(/[\r\n]/g,' ').slice(0,100),subject=String(campaign.subject).replace(/[\r\n]/g,' ').slice(0,180);
- const sig=await hmac(recipient.toLowerCase(),env.UNSUBSCRIBE_SECRET||''),baseUrl=String(campaign.app_base_url||'https://airvoxlogistics.co.in').replace(/\/$/,'');
+ const attachments=await loadCampaignFiles(env,campaign.id),profile=await loadBrandProfile(env);
+ if(!profile)throw new Error('The AIRVOX company-profile PDF is missing. Upload it in Email Settings.');
+ attachments.push(profile);
+ const total=attachments.reduce((sum:number,item:any)=>sum+Number(item.size_bytes||item.data?.byteLength||0),0);
+ if(total>attachmentBudget(config.provider))throw new Error('Attachments exceed the safe size for this email provider. Reduce the files and retry.');
+ const logo=await loadAirvoxLogo(),logoSrc=logo?'cid:airvox-logo':AIRVOX_LOGO_URL;
+ const password=await decryptCredential(config.encrypted_password,config.password_iv,env),conn=await smtpConnect(config,password);
+ const senderName=config.sender_name.replace(/[\\r\\n]/g,' ').slice(0,100),subject=String(campaign.subject).replace(/[\\r\\n]/g,' ').slice(0,180);
+ const sig=await hmac(recipient.toLowerCase(),env.UNSUBSCRIBE_SECRET||''),baseUrl=String(campaign.app_base_url||'https://airvoxlogistics.co.in').replace(/\\/$/,'');
  const unsubscribeUrl=baseUrl+'/unsubscribe?email='+encodeURIComponent(recipient)+'&sig='+sig;
- const trackSig=campaign.track_opens?await hmac('open:'+recipientId,env.UNSUBSCRIBE_SECRET||''):'';
- const trackingUrl=trackSig?baseUrl+'/open/'+encodeURIComponent(recipientId)+'?sig='+trackSig:'';
- const trackNote=trackingUrl?'\n\nNote: Optional open analytics is enabled. Image loading may register an open; privacy features can affect accuracy.':'';
- const fileLine=attachments.length?'\n\nFiles attached: '+attachments.map((a:any)=>a.filename).join(', '):'';
- const linkLine=campaign.attachment_url?'\n\nDocument / catalogue: '+campaign.attachment_url:'';
- const plain=String(campaign.body)+linkLine+fileLine+trackNote+'\n\nRegards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: '+unsubscribeUrl;
- const html=htmlForEmail(campaign.body,campaign.cta_label,campaign.cta_url,campaign.attachment_url,unsubscribeUrl,trackingUrl,attachments.map((a:any)=>a.filename));
- const mixed='airvox_mixed_'+crypto.randomUUID().replace(/-/g,''),alt='airvox_alt_'+crypto.randomUUID().replace(/-/g,'');
- const lines=[
-  'From: '+encodeHeader(senderName)+' <'+config.sender_address+'>','To: '+recipient,'Subject: '+encodeHeader(subject),
-  'List-Unsubscribe: <'+unsubscribeUrl+'>','List-Unsubscribe-Post: List-Unsubscribe=One-Click','MIME-Version: 1.0',
-  'Content-Type: multipart/mixed; boundary="'+mixed+'"','',
-  '--'+mixed,'Content-Type: multipart/alternative; boundary="'+alt+'"','',
-  '--'+alt,'Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',
-  base64Lines(toB64(encoder.encode(plain))),
-  '--'+alt,'Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',
-  base64Lines(toB64(encoder.encode(html))),'--'+alt+'--'
- ];
- for(const a of attachments){
-  const filename=safeAttachmentName(a.filename),ascii=mimeSafeFilename(filename),bytes=blobBytes(a.data);
-  if(!bytes.byteLength)continue;
-  const encoded=encodeURIComponent(filename).replace(/['()]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
-  lines.push('--'+mixed,'Content-Type: '+a.content_type+'; name="'+ascii+'"','Content-Disposition: attachment; filename="'+ascii+'"; filename*=UTF-8\'\''+encoded,'Content-Transfer-Encoding: base64','',base64Lines(toB64(bytes)));
+ const trackingSig=campaign.track_opens?await hmac('open:'+recipientId,env.UNSUBSCRIBE_SECRET||''):'';
+ const trackingUrl=trackingSig?baseUrl+'/open/'+encodeURIComponent(recipientId)+'?sig='+trackingSig:'';
+ const names=attachments.map((item:any)=>item.filename);
+ const plain=stripAirvoxSignoff(String(campaign.body))+(campaign.attachment_url?'\\n\\nOnline catalogue: '+campaign.attachment_url:'')+'\\n\\nDocuments attached: '+names.join(', ')+'\\n\\nKind regards,\\nAIRVOX Logistics Team\\nhttps://airvoxlogistics.co.in\\n+91 93110 60756\\n\\nUnsubscribe: '+unsubscribeUrl;
+ const html=htmlForEmail(campaign.body,campaign.cta_label,campaign.cta_url,campaign.attachment_url,unsubscribeUrl,trackingUrl,names,logoSrc);
+ const mixed='airvox_mixed_'+crypto.randomUUID().replace(/-/g,''),related='airvox_related_'+crypto.randomUUID().replace(/-/g,''),alt='airvox_alt_'+crypto.randomUUID().replace(/-/g,'');
+ const lines=['From: '+encodeHeader(senderName)+' <'+config.sender_address+'>','To: '+recipient,'Subject: '+encodeHeader(subject),'List-Unsubscribe: <'+unsubscribeUrl+'>','List-Unsubscribe-Post: List-Unsubscribe=One-Click','MIME-Version: 1.0','Content-Type: multipart/mixed; boundary="'+mixed+'"','',
+ '--'+mixed,'Content-Type: multipart/related; boundary="'+related+'"','',
+ '--'+related,'Content-Type: multipart/alternative; boundary="'+alt+'"','',
+ '--'+alt,'Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',base64Lines(toB64(encoder.encode(plain))),
+ '--'+alt,'Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',base64Lines(toB64(encoder.encode(html))),'--'+alt+'--'];
+ if(logo)lines.push('--'+related,'Content-Type: image/png; name="AIRVOX-Logo.png"','Content-Disposition: inline; filename="AIRVOX-Logo.png"','Content-ID: <airvox-logo>','Content-Transfer-Encoding: base64','',base64Lines(toB64(logo)));
+ lines.push('--'+related+'--');
+ for(const item of attachments){
+  const filename=safeAttachmentName(item.filename),ascii=mimeSafeFilename(filename),bytes=item.data as Uint8Array;
+  if(!bytes.byteLength)throw new Error('Attachment data is empty: '+filename);
+  const encoded=encodeURIComponent(filename).replace(/['()]/g,x=>'%'+x.charCodeAt(0).toString(16).toUpperCase());
+  lines.push('--'+mixed,'Content-Type: '+item.content_type+'; name="'+ascii+'"','Content-Disposition: attachment; filename="'+ascii+'"; filename*=UTF-8\'\''+encoded,'Content-Transfer-Encoding: base64','',base64Lines(toB64(bytes)));
  }
  lines.push('--'+mixed+'--','');
- const message=lines.join('\r\n').split('\r\n').map(line=>line.startsWith('.')?'.'+line:line).join('\r\n');
- try{
-  await smtpCommand(conn,'MAIL FROM:<'+config.sender_address+'>',[250]);
-  await smtpCommand(conn,'RCPT TO:<'+recipient+'>',[250,251]);await smtpCommand(conn,'DATA',[354]);
-  await conn.writer.write(encoder.encode(message.replace(/\r?\n/g,'\r\n')+'\r\n.\r\n'));
-  const reply=await smtpReply(conn);if(reply.code!==250)throw new Error('SMTP '+reply.code+': '+reply.text.slice(0,180));
- }finally{await smtpClose(conn);}
+ const message=lines.join('\\r\\n').split('\\r\\n').map(line=>line.startsWith('.')?'.'+line:line).join('\\r\\n');
+ if(encoder.encode(message).byteLength>MAX_EMAIL_MESSAGE_BYTES)throw new Error('The encoded message is over the 24 MB delivery safety cap. Reduce the attachments.');
+ try{await smtpCommand(conn,'MAIL FROM:<'+config.sender_address+'>',[250]);await smtpCommand(conn,'RCPT TO:<'+recipient+'>',[250,251]);await smtpCommand(conn,'DATA',[354]);await conn.writer.write(encoder.encode(message.replace(/\\r?\\n/g,'\\r\\n')+'\\r\\n.\\r\\n'));const reply=await smtpReply(conn);if(reply.code!==250)throw new Error('SMTP '+reply.code+': '+reply.text.slice(0,180));}
+ finally{await smtpClose(conn);}
 }
 
 async function currentUser(request: Request, env: Env): Promise<User | null> {
@@ -357,6 +405,36 @@ async function api(request: Request, env: Env): Promise<Response> {
     return json({ success: true });
   }
 
+  if (path === '/brand-assets' && method === 'GET') {
+    const [profile,mail]=await Promise.all([
+      env.DB.prepare("SELECT filename,size_bytes,created_at FROM brand_assets WHERE asset_type='company_profile_pdf' ORDER BY created_at DESC LIMIT 1").first<any>(),
+      settingsRow(env)
+    ]);
+    return json({profile:profile?{filename:'AIRVOX-Company-Profile.pdf',size_bytes:Number(profile.size_bytes),created_at:profile.created_at}:null,attachmentBudgetBytes:attachmentBudget(mail?.provider||'gmail')});
+  }
+  if ((path === '/brand-assets' || path === '/brand-assets/remove') && user.role !== 'admin') return fail('Only administrators can manage the automatic company profile.',403);
+  if (path === '/brand-assets' && method === 'PUT') {
+    const form=await request.formData(),file=form.get('profile');
+    if(!(file instanceof File)||!file.size)return fail('Choose the company-profile PDF first.');
+    if(file.size>MAX_PROFILE_PDF_BYTES)return fail('The company-profile PDF must be 12 MB or smaller.');
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    if(decoder.decode(bytes.subarray(0,5))!=='%PDF-')return fail('The selected file is not a valid PDF.');
+    const active=await env.DB.prepare("SELECT COUNT(*) AS count FROM campaigns WHERE status IN ('queued','sending')").first<any>();
+    if((active?.count||0)>0)return fail('Wait until the active campaign finishes before replacing the company profile.',409);
+    const assetId=id(),createdAt=now(),filename=safeAttachmentName(file.name);
+    const statements:any[]=[env.DB.prepare("INSERT INTO brand_assets(id,asset_type,filename,content_type,size_bytes,created_at,updated_by) VALUES(?,?,?,?,?,?,?)").bind(assetId,'company_profile_pdf',filename,'application/pdf',file.size,createdAt,user.id)];
+    for(let offset=0,index=0;offset<bytes.length;offset+=D1_BLOB_CHUNK_BYTES,index++)statements.push(env.DB.prepare('INSERT INTO brand_asset_chunks(asset_id,chunk_index,data) VALUES(?,?,?)').bind(assetId,index,bytes.slice(offset,offset+D1_BLOB_CHUNK_BYTES)));
+    try{for(let offset=0;offset<statements.length;offset+=50)await env.DB.batch(statements.slice(offset,offset+50));await env.DB.prepare("DELETE FROM brand_assets WHERE asset_type='company_profile_pdf' AND id<>?").bind(assetId).run();}
+    catch{await env.DB.prepare('DELETE FROM brand_assets WHERE id=?').bind(assetId).run();return fail('The profile PDF could not be stored. The previous profile remains unchanged.',503);}
+    return json({success:true,profile:{filename:'AIRVOX-Company-Profile.pdf',size_bytes:file.size,created_at:createdAt}});
+  }
+  if (path === '/brand-assets' && method === 'DELETE') {
+    const active=await env.DB.prepare("SELECT COUNT(*) AS count FROM campaigns WHERE status IN ('queued','sending')").first<any>();
+    if((active?.count||0)>0)return fail('Wait until the active campaign finishes before removing the company profile.',409);
+    await env.DB.prepare("DELETE FROM brand_assets WHERE asset_type='company_profile_pdf'").run();
+    return json({success:true});
+  }
+
   if ((path === '/team' || path.startsWith('/team/')) && user.role !== 'admin') {
     return fail('Only administrators can manage team accounts.', 403);
   }
@@ -456,11 +534,15 @@ async function api(request: Request, env: Env): Promise<Response> {
    try{parsed=JSON.parse(String(form.get('recipients')||'[]'));}catch{return fail('Recipient list is not valid.');}
    const input={name:String(form.get('name')||''),subject:String(form.get('subject')||''),message:String(form.get('message')||''),recipients:parsed,ctaLabel:String(form.get('ctaLabel')||''),ctaUrl:String(form.get('ctaUrl')||''),attachmentUrl:String(form.get('attachmentUrl')||''),consentConfirmed:String(form.get('consentConfirmed')||'')==='true',trackOpens:String(form.get('trackOpens')||'')==='true'};
    const files=form.getAll('attachments').filter((x):x is File=>x instanceof File&&x.size>0);
-   if(files.length>4)return fail('A campaign can have at most 4 attachments.');
-   if(files.reduce((s,f)=>s+f.size,0)>MAX_CAMPAIGN_ATTACHMENT_BYTES)return fail('Attachments together must stay under 4 MB.');
+   if(files.length>4)return fail('A campaign can have at most 4 optional attachments.');
+   const profileMeta=await env.DB.prepare("SELECT size_bytes FROM brand_assets WHERE asset_type='company_profile_pdf' ORDER BY created_at DESC LIMIT 1").first<any>();
+   if(!profileMeta)return fail('Upload the AIRVOX company-profile PDF in Email Settings before sending campaigns.',409);
+   const mailForBudget=await settingsRow(env),rawBudget=attachmentBudget(mailForBudget?.provider||'gmail');
+   const customBytes=files.reduce((sum,f)=>sum+f.size,0);
+   if(customBytes+Number(profileMeta.size_bytes||0)>rawBudget)return fail('The permanent profile is always attached. Keep all files within '+Math.floor(rawBudget/1048576)+' MB total for this email provider.');
    const upload:Array<{id:string;filename:string;contentType:string;size:number;data:Uint8Array}>=[];
    for(const file of files){
-    if(file.size>MAX_SINGLE_ATTACHMENT_BYTES)return fail(safeAttachmentName(file.name)+' is larger than 1.5 MB.');
+    if(file.size>MAX_SINGLE_ATTACHMENT_BYTES)return fail(safeAttachmentName(file.name)+' is larger than 10 MB.');
     const filename=safeAttachmentName(file.name),contentType=attachmentMimeType(filename);
     if(!contentType)return fail('Unsupported file type. Use PDF, images, Word, Excel, CSV or TXT.');
     upload.push({id:id(),filename,contentType,size:file.size,data:new Uint8Array(await file.arrayBuffer())});
@@ -485,15 +567,18 @@ async function api(request: Request, env: Env): Promise<Response> {
    if(attachmentUrl&&!/^https:\/\//i.test(attachmentUrl))return fail('Document link must start with https://.');
    await env.DB.prepare('INSERT INTO campaigns(id,name,subject,body,cta_label,cta_url,attachment_url,status,total_recipients,created_by,created_at,consent_confirmed,app_base_url,track_opens) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?)').bind(campaignId,name,subject,message,String(input.ctaLabel||'').slice(0,80)||null,ctaUrl||null,attachmentUrl||null,'queued',allowed.length,user.id,createdAt,url.origin,input.trackOpens?1:0).run();
    const recipientsSql=allowed.map(email=>env.DB.prepare('INSERT INTO recipients(id,campaign_id,email,status,created_at) VALUES(?,?,?,?,?)').bind(id(),campaignId,email,'pending',createdAt));
-   const filesSql=upload.map(f=>env.DB.prepare('INSERT INTO campaign_attachments(id,campaign_id,filename,content_type,size_bytes,data,created_at) VALUES(?,?,?,?,?,?,?)').bind(f.id,campaignId,f.filename,f.contentType,f.size,f.data,createdAt));
-   try{await env.DB.batch([...recipientsSql,...filesSql]);}
+   const filesSql=upload.map(f=>env.DB.prepare('INSERT INTO campaign_attachments(id,campaign_id,filename,content_type,size_bytes,data,created_at) VALUES(?,?,?,?,?,?,?)').bind(f.id,campaignId,f.filename,f.contentType,f.size,new Uint8Array(0),createdAt));
+   const chunks:any[]=[];
+   for(const file of upload)for(let offset=0,index=0;offset<file.data.length;offset+=D1_BLOB_CHUNK_BYTES,index++)chunks.push(env.DB.prepare('INSERT INTO campaign_attachment_chunks(attachment_id,chunk_index,data) VALUES(?,?,?)').bind(file.id,index,file.data.slice(offset,offset+D1_BLOB_CHUNK_BYTES)));
+   try{await env.DB.batch([...recipientsSql,...filesSql]);for(let offset=0;offset<chunks.length;offset+=50)await env.DB.batch(chunks.slice(offset,offset+50));}
    catch{await env.DB.prepare('DELETE FROM campaigns WHERE id=?').bind(campaignId).run();return fail('Campaign storage failed. No emails were queued.',503);}
    try{await env.EMAIL_QUEUE.send({campaignId});}
    catch{
     await env.DB.prepare("UPDATE campaigns SET status='failed',completed_at=? WHERE id=?").bind(now(),campaignId).run();
     await env.DB.prepare("UPDATE recipients SET status='failed',error_message='The email queue could not accept this campaign. No messages were sent.' WHERE campaign_id=? AND status='pending'").bind(campaignId).run();
     await env.DB.prepare('UPDATE campaigns SET failed_count=total_recipients WHERE id=?').bind(campaignId).run();
-    await env.DB.prepare("UPDATE campaign_attachments SET data=X'' WHERE campaign_id=?").bind(campaignId).run();
+    await env.DB.prepare('DELETE FROM campaign_attachment_chunks WHERE attachment_id IN (SELECT id FROM campaign_attachments WHERE campaign_id=?)').bind(campaignId).run();
+      await env.DB.prepare("UPDATE campaign_attachments SET data=X'' WHERE campaign_id=?").bind(campaignId).run();
     return fail('The campaign could not be queued. No emails were sent.',503);
    }
    return json({campaignId,total:allowed.length,suppressed:recipients.length-allowed.length,attachments:upload.length},201);
@@ -599,6 +684,7 @@ async function consumeQueue(batch: MessageBatch<{ campaignId: string }>, env: En
     const next = await env.DB.prepare('SELECT id,email FROM recipients WHERE campaign_id=? AND status=\'pending\' ORDER BY created_at ASC LIMIT 1').bind(campaignId).first<any>();
     if (!next) {
       await env.DB.prepare('UPDATE campaigns SET status=\'completed\',completed_at=? WHERE id=?').bind(now(), campaignId).run();
+      await env.DB.prepare('DELETE FROM campaign_attachment_chunks WHERE attachment_id IN (SELECT id FROM campaign_attachments WHERE campaign_id=?)').bind(campaignId).run();
       await env.DB.prepare("UPDATE campaign_attachments SET data=X'' WHERE campaign_id=?").bind(campaignId).run();
       message.ack(); continue;
     }
@@ -619,6 +705,7 @@ async function consumeQueue(batch: MessageBatch<{ campaignId: string }>, env: En
     if ((remaining?.count || 0) > 0) await env.EMAIL_QUEUE.send({ campaignId }, { delaySeconds: 1 });
     else {
       await env.DB.prepare('UPDATE campaigns SET status=\'completed\',completed_at=? WHERE id=?').bind(now(), campaignId).run();
+      await env.DB.prepare('DELETE FROM campaign_attachment_chunks WHERE attachment_id IN (SELECT id FROM campaign_attachments WHERE campaign_id=?)').bind(campaignId).run();
       await env.DB.prepare("UPDATE campaign_attachments SET data=X'' WHERE campaign_id=?").bind(campaignId).run();
     }
     message.ack();

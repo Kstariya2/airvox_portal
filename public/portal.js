@@ -5,6 +5,8 @@ let currentUser = null;
 let initialStatus = null;
 let pageCache = {};
 let latestCredential = null;
+let automaticProfileSize = 0;
+let attachmentBudgetBytes = 17 * 1024 * 1024;
 
 function escapeHtml(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -245,16 +247,16 @@ function sizeLabel(bytes){return bytes<1024?bytes+' B':bytes<1048576?(bytes/1024
 function renderAttachments(){
  const host=$('#attachmentList');if(!host)return;
  host.innerHTML=selectedAttachments.map((f,i)=>'<div class="attachment-chip"><span>📎</span><b>'+escapeHtml(f.name)+'</b><small>'+sizeLabel(f.size)+'</small><button type="button" data-remove-file="'+i+'">×</button></div>').join('');
- const total=selectedAttachments.reduce((s,f)=>s+f.size,0);
- $('#attachmentHint').textContent=selectedAttachments.length+' / 4 files · '+sizeLabel(total)+' / 4 MB';
+ const total=selectedAttachments.reduce((s,f)=>s+f.size,0),available=Math.max(0,attachmentBudgetBytes-automaticProfileSize);
+ $('#attachmentHint').textContent=selectedAttachments.length+' / 4 optional files · '+sizeLabel(total)+' / '+sizeLabel(available)+' available';
 }
 function addAttachments(files){
- const valid=/\.(pdf|png|jpe?g|docx?|xlsx?|csv|txt)$/i;
+ const valid=/\\.(pdf|png|jpe?g|docx?|xlsx?|csv|txt)$/i;
  for(const f of files){
-  const sum=selectedAttachments.reduce((s,x)=>s+x.size,0);
+  const sum=selectedAttachments.reduce((s,x)=>s+x.size,0),available=Math.max(0,attachmentBudgetBytes-automaticProfileSize);
   if(!valid.test(f.name)){toast('Unsupported file type. Use PDF, images, Word, Excel, CSV or TXT.');continue;}
-  if(f.size>1536*1024){toast(f.name+' is over 1.5 MB.');continue;}
-  if(selectedAttachments.length>=4||sum+f.size>4*1024*1024){toast('Limit: 4 files and 4 MB total.');break;}
+  if(f.size>10*1024*1024){toast(f.name+' is over 10 MB.');continue;}
+  if(selectedAttachments.length>=4||sum+f.size>available){toast('The AIRVOX profile is included automatically. Available combined limit: '+sizeLabel(available)+'.');break;}
   selectedAttachments.push(f);
  }
  renderAttachments();
@@ -286,6 +288,9 @@ function showAirvoxAI(){
 }
 
 async function showOutreach(){
+ const brandData=await api('/brand-assets'),profile=brandData.profile||null;
+ automaticProfileSize=Number(profile&&profile.size_bytes||0);
+ attachmentBudgetBytes=Number(brandData.attachmentBudgetBytes||17*1024*1024);
  $('#pageContent').innerHTML=
  '<div class="welcome compose-welcome"><div><div class="kicker">EMAIL WORKSPACE / COMPOSE</div><h2>Write once. Send individually.</h2><p>Gmail-style composition with private delivery, saved drafts and real file attachments.</p></div><div class="draft-indicator"><i></i><span id="draftStatus">Draft ready</span></div></div>'+
  '<div class="compose-layout"><section class="compose-card"><form id="campaignForm">'+
@@ -296,7 +301,7 @@ async function showOutreach(){
  '<div class="compose-toolbar"><span>MESSAGE</span><select id="messageTemplate"><option value="">Quick template…</option><option value="intro">Freight introduction</option><option value="followup">Business follow-up</option><option value="quote">Quote follow-up</option></select></div>'+
  '<div class="field compose-body"><textarea name="message" required maxlength="12000" placeholder="Write a clear, relevant message..." spellcheck="true"></textarea></div>'+
  '<details class="compose-more"><summary>More options <small>CTA · document link · open tracking</small></summary><div class="compose-more-grid"><div class="field"><label>CTA label<input name="ctaLabel" maxlength="80" placeholder="View our services"></label></div><div class="field"><label>CTA URL<input name="ctaUrl" placeholder="https://airvoxlogistics.co.in"></label></div><div class="field full"><label>Document / catalogue link<input name="attachmentUrl" placeholder="https://..."></label></div><label class="consent full"><input type="checkbox" name="trackOpens"><span>Enable optional open tracking. Image loads can be inaccurate.</span></label></div></details>'+
- '<div class="compose-attach"><label class="attach-picker" for="attachmentPicker">📎 &nbsp; Attach files</label><input id="attachmentPicker" type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt" multiple hidden><span id="attachmentHint">0 / 4 files · 0 B / 4 MB</span><div id="attachmentList" class="attachment-list"></div><small>PDF, images, Word, Excel, CSV or TXT · max 1.5 MB each</small></div>'+
+ '<div class="compose-attach"><div class="inline-note">✈ &nbsp; <b>AIRVOX company profile:</b> '+(profile?'automatically attached · '+sizeLabel(automaticProfileSize):'not uploaded yet · an administrator must add it in Email Settings before campaigns can send')+'</div><label class="attach-picker" for="attachmentPicker">📎 &nbsp; Attach files</label><input id="attachmentPicker" type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt" multiple hidden><span id="attachmentHint">0 / 4 optional files</span><div id="attachmentList" class="attachment-list"></div><small>PDF, images, Word, Excel, CSV or TXT · max 10 MB each · total allowance is provider-aware and includes the permanent profile</small></div>'+
  '<div class="compose-consent"><label class="consent"><input type="checkbox" name="consentConfirmed" required><span>I confirm each recipient has agreed to receive this communication or a valid existing business relationship permits it. No scraped, purchased or unsolicited bulk lists.</span></label></div>'+
  '<div class="compose-actions"><button class="btn btn-primary compose-send" type="submit">Send individual emails ↗</button><button class="btn btn-light" type="reset">Clear draft</button><small>🔒 Private recipient delivery · unsubscribe enabled</small></div></form></section>'+
  '<aside class="compose-preview"><div class="preview-title"><div><div class="kicker">LIVE PREVIEW</div><h3>Recipient view</h3></div><span>● LIVE</span></div><div id="messagePreview" class="email-preview"><div class="email-preview-head">AIRVOX<small>LOGISTICS</small></div><h4>Your subject will appear here</h4><div class="email-preview-body">Your message preview will appear here.</div><div class="email-preview-sign">Regards,<br><b>AIRVOX Logistics Team</b><br>airvoxlogistics.co.in</div><footer>Unsubscribe link included automatically</footer></div><div class="preview-tip">✦ Each recipient gets an individual email. Other addresses are never exposed.</div><div class="preview-tip">◷ Draft text and attachments are saved in this browser, including after refresh.</div></aside></div>';
@@ -347,10 +352,9 @@ function updatePreview(){
  const form=$('#campaignForm');if(!form)return;
  const subject=form.elements.subject.value.trim(),message=form.elements.message.value.trim(),preview=$('#messagePreview');
  if(!preview)return;
- preview.innerHTML='<div class="email-preview-head">AIRVOX<small>LOGISTICS</small></div><h4>'+escapeHtml(subject||'Your subject will appear here')+'</h4><div class="email-preview-body">'+(message?escapeHtml(message).replace(/\r?\n/g,'<br>'):'Your message preview will appear here.')+'</div>'+
- (selectedAttachments.length?'<div class="email-preview-files">📎 '+selectedAttachments.map(f=>escapeHtml(f.name)).join(' · ')+'</div>':'')+
- '<div class="email-preview-sign">Regards,<br><b>AIRVOX Logistics Team</b><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></div><footer>Unsubscribe link included automatically</footer>';
+ preview.innerHTML='<div class="email-preview-head"><div class="email-preview-brand"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt="AIRVOX Logistics"><span>GLOBAL FREIGHT NETWORK</span></div><div class="email-preview-flight"><div><small>MOVE BUSINESS FORWARD</small><b>Your cargo.<br><em>Our priority.</em></b><span>Air · Ocean · Land · Supply chain</span></div><strong>&#9992;</strong></div></div><h4>'+escapeHtml(subject||'Your subject will appear here')+'</h4><div class="email-preview-body">'+(message?escapeHtml(message).replace(/\\r?\\n/g,'<br>'):'Your message preview will appear here.')+'</div><div class="email-preview-services">AIR FREIGHT · OCEAN FREIGHT · LAND TRANSPORT · CUSTOMS · WAREHOUSING</div><div class="email-preview-files">📎 AIRVOX-Company-Profile.pdf'+(selectedAttachments.length?' · '+selectedAttachments.map(f=>escapeHtml(f.name)).join(' · '):'')+'</div><div class="email-preview-sign">Kind regards,<br><b>AIRVOX Logistics Team</b><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></div><footer>Unsubscribe link included automatically</footer>';
 }
+
 async function submitCampaign(event){
  event.preventDefault();const form=event.currentTarget,emails=splitRecipients(form.elements.recipients.value);
  if(!emails.length||emails.length>100){toast('Enter between 1 and 100 unique addresses.');return;}
@@ -443,6 +447,10 @@ async function createStaffAccount(event) {
 
 async function showSettings() {
   const data = await api('/settings');
+  const brandData = await api('/brand-assets');
+  const profile = brandData.profile || null;
+  automaticProfileSize = Number(profile && profile.size_bytes || 0);
+  attachmentBudgetBytes = Number(brandData.attachmentBudgetBytes || 17 * 1024 * 1024);
   const s = data.settings || {};
   const provider = s.provider === 'zoho' ? 'zoho' : 'gmail';
   const smtpHost = s.smtp_host || (provider === 'zoho' ? 'smtppro.zoho.com' : 'smtp.gmail.com');
@@ -474,10 +482,20 @@ async function showSettings() {
       '<div class="settings-line"><span>Last update</span><b>' + escapeHtml(s.updated_at ? new Date(s.updated_at).toLocaleString() : 'Not configured') + '</b></div>' +
       '<div class="inline-note">The connection test checks SMTP authentication only. It does not send an email. Actual sends occur only after you queue a campaign.</div>' +
     '</div></div>';
+  $('#pageContent').insertAdjacentHTML('beforeend',
+    '<section class="panel brand-assets-panel"><div class="panel-head"><h3>Automatic company profile PDF</h3><span class="muted">ATTACHED TO EVERY EMAIL</span></div>' +
+    '<div class="settings-line"><span>Profile status</span><b>' + (profile ? 'READY · AUTO-ATTACH ON' : 'NOT UPLOADED') + '</b></div>' +
+    (profile ? '<div class="settings-line"><span>Stored file</span><b>AIRVOX-Company-Profile.pdf · ' + sizeLabel(profile.size_bytes) + '</b></div><div class="settings-line"><span>Uploaded</span><b>' + escapeHtml(new Date(profile.created_at).toLocaleString()) + '</b></div>' : '<div class="inline-note">Upload the company profile once. It will be attached automatically to every individual recipient email.</div>') +
+    '<form id="brandAssetForm"><div class="form-grid"><div class="field full"><label>Company profile PDF<input name="profile" type="file" accept=".pdf,application/pdf" required></label></div></div>' +
+    '<div class="form-actions"><button class="btn btn-primary" type="submit">' + (profile ? 'Replace company profile' : 'Upload company profile') + ' ↗</button>' + (profile ? '<button class="btn btn-light" type="button" id="removeBrandProfile">Remove profile</button>' : '') + '</div>' +
+    '<div class="inline-note">PDF only · max 12 MB. Stored privately in D1 chunks. Available extra-file size is adjusted to Gmail or Zoho encoding limits.</div></form></section>');
   const form = $('#settingsForm');
   form.addEventListener('submit', saveSettings);
   form.elements.provider.addEventListener('change', syncMailProviderUI);
   $('#testMail').addEventListener('click', testMail);
+  $('#brandAssetForm').addEventListener('submit', saveBrandProfile);
+  const removeProfile = $('#removeBrandProfile');
+  if (removeProfile) removeProfile.addEventListener('click', removeBrandProfile);
   syncMailProviderUI();
 }
 function syncMailProviderUI() {
@@ -501,6 +519,26 @@ function syncMailProviderUI() {
     form.querySelector('[data-password-label]').textContent = 'Google App Password';
     form.elements.appPassword.placeholder = 'Paste your Google App Password';
   }
+}
+async function saveBrandProfile(event) {
+  event.preventDefault();
+  const form=event.currentTarget,file=form.elements.profile.files&&form.elements.profile.files[0];
+  if(!file){toast('Choose the company profile PDF.');return;}
+  if(file.size>12*1024*1024){toast('The profile PDF must be 12 MB or smaller.');return;}
+  const button=form.querySelector('button[type="submit"]');button.disabled=true;button.textContent='Uploading profile...';
+  try{
+    const response=await fetch('/api/brand-assets',{method:'PUT',credentials:'same-origin',body:new FormData(form)});
+    let result={};try{result=await response.json();}catch(_){}
+    if(!response.ok)throw new Error(result.error||('Upload failed ('+response.status+')'));
+    toast('Company profile saved. It will be attached to every campaign email.');
+    await showSettings();
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;button.textContent='Upload company profile ↗';}
+}
+async function removeBrandProfile() {
+  if(!window.confirm('Remove the company profile from automatic email attachments?'))return;
+  try{await api('/brand-assets',{method:'DELETE',body:'{}'});toast('Automatic profile removed.');await showSettings();}
+  catch(error){toast(error.message);}
 }
 async function saveSettings(event) {
   event.preventDefault();
