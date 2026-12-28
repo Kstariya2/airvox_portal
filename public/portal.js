@@ -8,6 +8,9 @@ let latestCredential = null;
 let automaticProfileSize = 0;
 let attachmentBudgetBytes = 17 * 1024 * 1024;
 let emailTemplatesCache = [];
+let savedMessagesCache = [];
+let selectedSavedMessageId = '';
+let messageSelectionRange = null;
 let returnToOutreachAfterTemplateSave = false;
 let lastSelectedEmailTemplateId = '';
 
@@ -269,7 +272,7 @@ function addAttachments(files){
 
 function saveDraft(form){
  if(!form||!currentUser)return;
- const keys=['name','recipients','subject','message','ctaLabel','ctaUrl','attachmentUrl','emailTemplateId'],data={};
+ const keys=['name','recipients','subject','message','savedMessageId','ctaLabel','ctaUrl','attachmentUrl','emailTemplateId'],data={};
  keys.forEach(k=>data[k]=form.elements[k].value);
  data.trackOpens=form.elements.trackOpens.checked;data.consentConfirmed=form.elements.consentConfirmed.checked;
  try{localStorage.setItem(draftKey(),JSON.stringify(data));$('#draftStatus').textContent='Saved on this device';$('#draftStatus').classList.add('saved');}catch(_){toast('Browser storage is full.');}
@@ -277,8 +280,15 @@ function saveDraft(form){
 async function restoreDraft(form){
  try{
   const data=JSON.parse(localStorage.getItem(draftKey())||'null');
-  if(data){['name','recipients','subject','message','ctaLabel','ctaUrl','attachmentUrl','emailTemplateId'].forEach(k=>{if(typeof data[k]==='string'&&form.elements[k])form.elements[k].value=data[k];});form.elements.trackOpens.checked=!!data.trackOpens;form.elements.consentConfirmed.checked=!!data.consentConfirmed;}
+  if(data){['name','recipients','subject','message','savedMessageId','ctaLabel','ctaUrl','attachmentUrl','emailTemplateId'].forEach(k=>{if(typeof data[k]==='string'&&form.elements[k])form.elements[k].value=data[k];});form.elements.trackOpens.checked=!!data.trackOpens;form.elements.consentConfirmed.checked=!!data.consentConfirmed;}
  }catch(_){}
+ if(form.elements.savedMessageId&&savedMessagesCache.some(m=>m.id===form.elements.savedMessageId.value)){
+  selectedSavedMessageId=form.elements.savedMessageId.value;
+ }else{selectedSavedMessageId='';if(form.elements.savedMessageId)form.elements.savedMessageId.value='';}
+ setMessageEditorContent(form.elements.message.value||'');
+ if($('#savedMessageSelect'))$('#savedMessageSelect').value=selectedSavedMessageId;
+ if($('#deleteSavedMessage'))$('#deleteSavedMessage').disabled=!selectedSavedMessageId;
+ if($('#saveMessageButton'))$('#saveMessageButton').textContent=selectedSavedMessageId?'Update saved message':'Save message';
  try{selectedAttachments=await restoreFiles();}catch(_){selectedAttachments=[];toast('Could not restore saved attachments.');}
  if(form.elements.emailTemplateId&&!emailTemplatesCache.some(t=>t.id===form.elements.emailTemplateId.value)){const fallback=emailTemplatesCache.find(t=>Number(t.is_default)===1)||emailTemplatesCache[0];if(fallback)form.elements.emailTemplateId.value=fallback.id;}
  renderAttachments();updateRecipients();updatePreview();
@@ -294,10 +304,123 @@ function showAirvoxAI(){
  '<div class="ai-panel"><div class="ai-panel-head"><div class="kicker">EARLY ACCESS PREVIEW</div><span class="ai-status">● Not connected yet</span></div><h3>The next layer is being built.</h3><p>Design preview only. No AI model, lead-search automation or external data connection is active here yet.</p><div class="ai-cards"><article><small>01 / RESEARCH</small><b>Company intelligence</b><p>Build concise, verified company briefs.</p></article><article><small>02 / OUTREACH</small><b>Outreach copilot</b><p>Draft relevant messages from checked context.</p></article><article><small>03 / OPERATIONS</small><b>Logistics assistant</b><p>Organise freight requirements and service notes.</p></article></div><div class="ai-roadmap"><span>INTERFACE · IN PROGRESS</span><span>KNOWLEDGE LAYER · PLANNED</span><span>AI WORKFLOWS · PLANNED</span></div></div>';
 }
 
+function sanitizeComposerHtml(value){
+ let html=String(value||'').slice(0,50000);
+ html=html.replace(/<!--([\s\S]*?)-->/g,'');
+ html=html.replace(/<\s*(script|style|iframe|object|embed|form|input|button|video|audio|svg|math)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,'');
+ html=html.replace(/<\s*(script|style|iframe|object|embed|form|input|button|video|audio|svg|math)\b[^>]*\/?>/gi,'');
+ html=html.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,'');
+ html=html.replace(/\s+contenteditable\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,'');
+ const allowed=['p','br','strong','b','em','i','u','s','strike','ul','ol','li','blockquote','h2','h3','h4','a','span','div','font','hr'];
+ html=html.replace(/<\s*(\/?)\s*([a-z][a-z0-9:-]*)\b([^>]*)>/gi,(whole,closing,rawTag,attrs)=>{
+  const tag=String(rawTag).toLowerCase();
+  if(!allowed.includes(tag))return '';
+  if(tag==='br'||tag==='hr')return '<'+tag+'>';
+  if(String(closing)==='/')return '</'+tag+'>';
+  let safeAttrs='';
+  if(tag==='a'){
+   const m=String(attrs).match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i),href=String(m?.[1]??m?.[2]??m?.[3]??'').trim().replace(/[\u0000-\u0020]+/g,'');
+   if(/^(https?:\/\/|mailto:|tel:)/i.test(href))safeAttrs+=' href="'+escapeHtml(href)+'"';
+  }
+  if(tag==='font'){
+   const c=String(attrs).match(/\bcolor\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i),color=String(c?.[1]??c?.[2]??c?.[3]??'').trim();
+   if(/^(#[0-9a-f]{3,8}|[a-z]{1,20})$/i.test(color))safeAttrs+=' color="'+escapeHtml(color)+'"';
+   const z=String(attrs).match(/\bsize\s*=\s*(?:"([1-7])"|'([1-7])'|([1-7])(?:\s|$))/i),size=String(z?.[1]??z?.[2]??z?.[3]??'');
+   if(size)safeAttrs+=' size="'+size+'"';
+  }
+  const sm=String(attrs).match(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i),rawStyle=String(sm?.[1]??sm?.[2]??''),styles=[];
+  rawStyle.split(';').forEach(part=>{
+   const pieces=part.split(':');if(pieces.length<2)return;
+   const prop=pieces.shift().trim().toLowerCase(),v=pieces.join(':').trim().toLowerCase();
+   if(['color','background-color'].includes(prop)&&(/^(#[0-9a-f]{3,8}|[a-z]{1,20})$/i.test(v)||/^(rgb|rgba)\([0-9,.%\s]+\)$/i.test(v)))styles.push(prop+':'+v);
+   else if(prop==='font-size'&&/^\d{1,3}(?:\.\d{1,2})?(?:px|pt|em|rem|%)$/.test(v))styles.push(prop+':'+v);
+   else if(prop==='font-weight'&&/^(normal|bold|[1-9]00)$/.test(v))styles.push(prop+':'+v);
+   else if(prop==='font-style'&&/^(normal|italic|oblique)$/.test(v))styles.push(prop+':'+v);
+   else if(prop==='text-decoration'&&/^(none|underline|line-through)$/.test(v))styles.push(prop+':'+v);
+   else if(prop==='text-align'&&/^(left|center|right|justify)$/.test(v))styles.push(prop+':'+v);
+   else if(prop==='line-height'&&/^(?:[0-9](?:\.[0-9]{1,2})?|[0-9]{1,3}(?:px|%))$/.test(v))styles.push(prop+':'+v);
+  });
+  if(styles.length)safeAttrs+=' style="'+escapeHtml(styles.join(';'))+'"';
+  return '<'+tag+safeAttrs+'>';
+ });
+ return html.trim();
+}
+function previewMessageHtml(value){
+ const raw=String(value||'').trim().slice(0,50000);
+ if(!raw)return '';
+ const hasMarkup=/<\/?[a-z][a-z0-9:-]*(?:\s[^>]*)?>/i.test(raw);
+ const html=hasMarkup?raw:escapeHtml(raw.replaceAll(String.fromCharCode(13),'')).split(String.fromCharCode(10)).join('<br>');
+ return sanitizeComposerHtml(html);
+}
+function setMessageEditorContent(value){
+ const editor=$('#messageEditor'),form=$('#campaignForm');
+ if(!editor||!form)return;
+ editor.innerHTML=previewMessageHtml(value);
+ messageSelectionRange=null;
+ form.elements.message.value=editor.innerHTML;
+ updatePreview();
+}
+function rememberMessageSelection(editor){
+ const selection=window.getSelection();
+ if(selection&&selection.rangeCount&&editor&&editor.contains(selection.anchorNode)&&editor.contains(selection.focusNode)){
+  messageSelectionRange=selection.getRangeAt(0).cloneRange();
+ }
+}
+function restoreMessageSelection(editor){
+ editor.focus();
+ if(!messageSelectionRange)return;
+ try{
+  if(!editor.contains(messageSelectionRange.startContainer)||!editor.contains(messageSelectionRange.endContainer))return;
+  const selection=window.getSelection();selection.removeAllRanges();selection.addRange(messageSelectionRange);
+ }catch(_){}
+}
+function syncMessageEditor(){
+ const editor=$('#messageEditor'),form=$('#campaignForm');
+ if(!editor||!form)return;
+ form.elements.message.value=editor.innerHTML;
+ rememberMessageSelection(editor);
+ updatePreview();
+}
+async function reloadSavedMessages(form,selectedId){
+ const data=await api('/saved-messages');
+ savedMessagesCache=data.messages||[];
+ const select=$('#savedMessageSelect');
+ if(select){
+  select.innerHTML='<option value="">Saved messages…</option>'+savedMessagesCache.map(m=>'<option value="'+escapeHtml(m.id)+'">'+escapeHtml(m.name)+'</option>').join('')+'<option value="__new_message__">＋ New message</option>';
+  select.value=selectedId||'';
+ }
+ selectedSavedMessageId=selectedId||'';
+ if(form&&form.elements.savedMessageId)form.elements.savedMessageId.value=selectedSavedMessageId;
+ const remove=$('#deleteSavedMessage');
+ if(remove)remove.disabled=!selectedSavedMessageId;
+ const save=$('#saveMessageButton');
+ if(save)save.textContent=selectedSavedMessageId?'Update saved message':'Save message';
+}
+async function saveCurrentMessage(form){
+ const editor=$('#messageEditor');
+ if(!editor||!editor.innerText.trim()){toast('Write a message before saving it.');editor?.focus();return;}
+ const current=savedMessagesCache.find(m=>m.id===selectedSavedMessageId);
+ const name=current?current.name:window.prompt('Name this saved message:','My custom message');
+ if(!name||!String(name).trim())return;
+ const payload={name:String(name).trim(),contentHtml:editor.innerHTML};
+ const path=current?'/saved-messages/'+encodeURIComponent(current.id):'/saved-messages';
+ try{
+  const result=await api(path,{method:current?'PUT':'POST',body:JSON.stringify(payload)});
+  await reloadSavedMessages(form,result.message.id);
+  if(result.message.content_html)setMessageEditorContent(result.message.content_html);
+  form.elements.message.value=editor.innerHTML;
+  saveDraft(form);
+  toast(current?'Saved message updated.':'Message saved to your library.');
+ }catch(error){toast(error.message);}
+}
+
 async function showOutreach(){
  const brandData=await api('/brand-assets'),profile=brandData.profile||null;
  const templateData=await api('/email-templates');
  emailTemplatesCache=templateData.templates||[];
+ const messageData=await api('/saved-messages');
+ savedMessagesCache=messageData.messages||[];
+ selectedSavedMessageId='';
  automaticProfileSize=Number(profile&&profile.size_bytes||0);
  attachmentBudgetBytes=Number(brandData.attachmentBudgetBytes||17*1024*1024);
  $('#pageContent').innerHTML=
@@ -307,8 +430,9 @@ async function showOutreach(){
  '<div class="compose-fields"><div class="compose-row"><label>Campaign</label><input name="name" required maxlength="100" placeholder="e.g. Export freight introduction"></div>'+
  '<div class="compose-row"><label>To</label><input name="recipients" required placeholder="Add email addresses, separated by commas"><small id="recipientCount">0 / 100</small></div>'+
  '<div class="compose-row"><label>Subject</label><input name="subject" required maxlength="180" placeholder="A logistics enquiry from AIRVOX"></div></div>'+
- '<div class="compose-toolbar"><span>MESSAGE</span><select id="messageTemplate"><option value="">Quick template…</option><option value="intro">Freight introduction</option><option value="followup">Business follow-up</option><option value="quote">Quote follow-up</option></select><span>DESIGN</span><select name="emailTemplateId" id="emailDesignTemplate">'+emailTemplatesCache.map(t=>'<option value="'+escapeHtml(t.id)+'" '+(Number(t.is_default)===1?'selected':'')+'>'+escapeHtml(t.name)+(Number(t.is_default)===1?' · default':'')+'</option>').join('')+(currentUser&&currentUser.role==='admin'?'<option value="__create_new_template__">＋ Create new template…</option>':'')+'</select></div>'+
- '<div class="field compose-body"><textarea name="message" required maxlength="12000" placeholder="Write a clear, relevant message..." spellcheck="true"></textarea></div>'+
+ '<div class="compose-toolbar compose-message-toolbar"><span>MESSAGE</span><select id="messageTemplate"><option value="">Quick text…</option><option value="intro">Freight introduction</option><option value="followup">Business follow-up</option><option value="quote">Quote follow-up</option></select><select name="savedMessageId" id="savedMessageSelect"><option value="">Saved messages…</option>'+savedMessagesCache.map(m=>'<option value="'+escapeHtml(m.id)+'">'+escapeHtml(m.name)+'</option>').join('')+'<option value="__new_message__">＋ New message</option></select><button class="btn btn-light btn-small" id="saveMessageButton" type="button">Save message</button><button class="btn btn-light btn-small" id="deleteSavedMessage" type="button" disabled>Delete</button><span>DESIGN</span><select name="emailTemplateId" id="emailDesignTemplate">'+emailTemplatesCache.map(t=>'<option value="'+escapeHtml(t.id)+'" '+(Number(t.is_default)===1?'selected':'')+'>'+escapeHtml(t.name)+(Number(t.is_default)===1?' · default':'')+'</option>').join('')+(currentUser&&currentUser.role==='admin'?'<option value="__create_new_template__">＋ Create new template…</option>':'')+'</select></div>'+
+ '<div class="message-format-toolbar" id="messageFormatToolbar"><span>FORMAT</span><button type="button" data-message-command="bold" title="Bold"><b>B</b></button><button type="button" data-message-command="italic" title="Italic"><i>I</i></button><button type="button" data-message-command="underline" title="Underline"><u>U</u></button><button type="button" data-message-command="strikeThrough" title="Strikethrough">S</button><i class="format-divider"></i><button type="button" data-message-command="insertUnorderedList" title="Bullet list">• List</button><button type="button" data-message-command="insertOrderedList" title="Numbered list">1. List</button><select id="messageBlockStyle" aria-label="Text style"><option value="P">Paragraph</option><option value="H2">Heading</option><option value="H3">Subheading</option><option value="BLOCKQUOTE">Quote</option></select><select id="messageFontSize" aria-label="Font size"><option value="2">Small</option><option value="3" selected>Normal</option><option value="4">Large</option><option value="5">Extra large</option></select><input id="messageTextColor" type="color" value="#f26722" title="Text colour" aria-label="Text colour"><i class="format-divider"></i><button type="button" data-message-command="createLink" title="Insert link">Link</button><button type="button" data-message-command="justifyLeft" title="Align left">Left</button><button type="button" data-message-command="justifyCenter" title="Align centre">Centre</button><button type="button" data-message-command="justifyRight" title="Align right">Right</button><button type="button" data-message-command="insertHorizontalRule" title="Insert divider">―</button><button type="button" data-message-command="removeFormat" title="Clear formatting">Clear</button><button type="button" data-message-command="undo" title="Undo">↶</button><button type="button" data-message-command="redo" title="Redo">↷</button></div>'+
+ '<div class="field compose-body"><div class="message-editor-shell"><div id="messageEditor" class="message-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Custom email message" data-placeholder="Write your email message here..."></div><textarea name="message" id="messageHtmlInput" hidden></textarea></div><div class="message-editor-note">Formatting is preserved in the preview and delivered email. Use Save message to keep a reusable copy in your library.</div></div>'+
  '<details class="compose-more"><summary>More options <small>CTA · document link · open tracking</small></summary><div class="compose-more-grid"><div class="field"><label>CTA label<input name="ctaLabel" maxlength="80" placeholder="View our services"></label></div><div class="field"><label>CTA URL<input name="ctaUrl" placeholder="https://airvoxlogistics.co.in"></label></div><div class="field full"><label>Document / catalogue link<input name="attachmentUrl" placeholder="https://..."></label></div><label class="consent full"><input type="checkbox" name="trackOpens"><span>Enable optional open tracking. Image loads can be inaccurate.</span></label></div></details>'+
  '<div class="compose-attach"><div class="inline-note">✈ &nbsp; <b>AIRVOX company profile:</b> '+(profile?'automatically attached · '+sizeLabel(automaticProfileSize):'not uploaded yet · an administrator must add it in Email Settings before campaigns can send')+'</div><label class="attach-picker" for="attachmentPicker">📎 &nbsp; Attach files</label><input id="attachmentPicker" type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt" multiple hidden><span id="attachmentHint">0 / 4 optional files</span><div id="attachmentList" class="attachment-list"></div><small>PDF, images, Word, Excel, CSV or TXT · max 10 MB each · total allowance is provider-aware and includes the permanent profile</small></div>'+
  '<div class="compose-consent"><label class="consent"><input type="checkbox" name="consentConfirmed" required><span>I confirm each recipient has agreed to receive this communication or a valid existing business relationship permits it. No scraped, purchased or unsolicited bulk lists.</span></label></div>'+
@@ -326,8 +450,57 @@ async function showOutreach(){
   saveDraft(form);updatePreview();
  });
  form.elements.recipients.addEventListener('input',updateRecipients);
- form.elements.message.addEventListener('input',updatePreview);
  form.elements.subject.addEventListener('input',updatePreview);
+ const editor=$('#messageEditor');
+ editor.addEventListener('input',syncMessageEditor);
+ editor.addEventListener('keyup',()=>rememberMessageSelection(editor));
+ editor.addEventListener('mouseup',()=>rememberMessageSelection(editor));
+ editor.addEventListener('blur',()=>rememberMessageSelection(editor));
+ editor.addEventListener('paste',event=>{
+  event.preventDefault();
+  const text=event.clipboardData?event.clipboardData.getData('text/plain'):'';
+  document.execCommand('insertText',false,text);
+  syncMessageEditor();saveDraft(form);
+ });
+ const formatToolbar=$('#messageFormatToolbar');
+ formatToolbar.addEventListener('mousedown',event=>{rememberMessageSelection(editor);if(event.target.closest('button'))event.preventDefault();});
+ formatToolbar.addEventListener('click',event=>{
+  const button=event.target.closest('[data-message-command]');if(!button)return;
+  const command=button.dataset.messageCommand;restoreMessageSelection(editor);
+  if(command==='createLink'){
+   const url=window.prompt('Enter a secure link (https:// or mailto:):','https://');
+   if(!url)return;
+   if(!/^(https:\/\/|mailto:)/i.test(url.trim())){toast('Use an https:// or mailto: link.');return;}
+   document.execCommand(command,false,url.trim());
+  }else document.execCommand(command,false,null);
+  syncMessageEditor();saveDraft(form);
+ });
+ $('#messageBlockStyle').addEventListener('change',event=>{restoreMessageSelection(editor);document.execCommand('formatBlock',false,event.target.value);syncMessageEditor();saveDraft(form);});
+ $('#messageFontSize').addEventListener('change',event=>{restoreMessageSelection(editor);document.execCommand('fontSize',false,event.target.value);syncMessageEditor();saveDraft(form);});
+ $('#messageTextColor').addEventListener('change',event=>{restoreMessageSelection(editor);document.execCommand('foreColor',false,event.target.value);syncMessageEditor();saveDraft(form);});
+ $('#savedMessageSelect').addEventListener('change',function(){
+  const value=this.value,previous=selectedSavedMessageId;
+  if(value==='__new_message__'){
+   if(editor.innerText.trim()&&!window.confirm('Start a new blank message? The current message text will be replaced in this composer.')){this.value=previous;return;}
+   selectedSavedMessageId='';this.value='';form.elements.savedMessageId.value='';
+   setMessageEditorContent('');saveDraft(form);
+   $('#deleteSavedMessage').disabled=true;$('#saveMessageButton').textContent='Save message';
+   return;
+  }
+  if(!value){selectedSavedMessageId='';form.elements.savedMessageId.value='';saveDraft(form);$('#deleteSavedMessage').disabled=true;$('#saveMessageButton').textContent='Save message';return;}
+  const saved=savedMessagesCache.find(m=>m.id===value);if(!saved){this.value=previous;return;}
+  if(editor.innerText.trim()&&value!==previous&&!window.confirm('Replace the current message with this saved message?')){this.value=previous;return;}
+  selectedSavedMessageId=value;form.elements.savedMessageId.value=value;
+  setMessageEditorContent(saved.content_html);saveDraft(form);
+  $('#deleteSavedMessage').disabled=false;$('#saveMessageButton').textContent='Update saved message';
+ });
+ $('#saveMessageButton').addEventListener('click',()=>saveCurrentMessage(form));
+ $('#deleteSavedMessage').addEventListener('click',async()=>{
+  if(!selectedSavedMessageId)return;
+  const saved=savedMessagesCache.find(m=>m.id===selectedSavedMessageId);
+  if(!window.confirm('Delete the saved message "'+(saved?saved.name:'')+'"?'))return;
+  try{await api('/saved-messages/'+encodeURIComponent(selectedSavedMessageId),{method:'DELETE',body:'{}'});await reloadSavedMessages(form,'');toast('Saved message deleted.');}catch(error){toast(error.message);}
+ });
  lastSelectedEmailTemplateId=form.elements.emailTemplateId.value;
  form.elements.emailTemplateId.addEventListener('change',async function(){
   if(this.value==='__create_new_template__'){
@@ -354,11 +527,11 @@ async function showOutreach(){
    quote:'Hello,\n\nThank you for considering AIRVOX Logistics. Please share the origin, destination, cargo details and preferred timeline so our operations team can review the requirement.\n\nRegards,\nAIRVOX Logistics Team'
   };
   if(!templates[e.target.value])return;
-  if(form.elements.message.value.trim()&&!window.confirm('Replace the current message with this template?')){e.target.value='';return;}
-  form.elements.message.value=templates[e.target.value];e.target.value='';updatePreview();saveDraft(form);
+  if(editor.innerText.trim()&&!window.confirm('Replace the current message with this quick text?')){e.target.value='';return;}
+  setMessageEditorContent(templates[e.target.value]);selectedSavedMessageId='';form.elements.savedMessageId.value='';$('#savedMessageSelect').value='';$('#deleteSavedMessage').disabled=true;$('#saveMessageButton').textContent='Save message';e.target.value='';saveDraft(form);
  });
  form.addEventListener('submit',submitCampaign);
- form.addEventListener('reset',()=>window.setTimeout(()=>{clearDraft();updateRecipients();updatePreview();},0));
+ form.addEventListener('reset',()=>window.setTimeout(()=>{clearDraft();editor.innerHTML='';selectedSavedMessageId='';if($('#savedMessageSelect'))$('#savedMessageSelect').value='';if($('#deleteSavedMessage'))$('#deleteSavedMessage').disabled=true;if($('#saveMessageButton'))$('#saveMessageButton').textContent='Save message';syncMessageEditor();updateRecipients();updatePreview();},0));
  updateRecipients();updatePreview();
 }
 function splitRecipients(value) {
@@ -382,6 +555,7 @@ function updatePreview(){
 async function submitCampaign(event){
  event.preventDefault();const form=event.currentTarget,emails=splitRecipients(form.elements.recipients.value);
  if(!emails.length||emails.length>100){toast('Enter between 1 and 100 unique addresses.');return;}
+ if(!$('#messageEditor')?.innerText.trim()){toast('Write a message before sending.');$('#messageEditor')?.focus();return;}
  if(!form.elements.consentConfirmed.checked){toast('Confirm recipient permission before sending.');return;}
  const button=form.querySelector('button[type="submit"]');button.disabled=true;button.textContent='Queueing emails…';
  try{
@@ -474,7 +648,7 @@ function emailTemplateStarter() {
  return '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{subject}}</title></head>\n<body style="margin:0;padding:24px;background:#f3f5f7;font-family:Arial,Helvetica,sans-serif;color:#10233e">\n<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:640px;margin:auto;background:#fff"><tr><td style="padding:28px">\n<img src="{{logo_src}}" alt="AIRVOX Logistics" width="140" style="display:block;max-width:100%;height:auto">\n<h1 style="margin:28px 0 12px;color:#10233e">Your headline goes here.</h1>\n<p style="color:#536176;line-height:1.7">{{body_html}}</p>\n{{cta_html}}\n{{attachments_html}}\n<div style="height:48px"></div>\n<p style="font-size:10px;color:#94a0ad">{{unsubscribe_html}}</p>\n</td></tr></table>\n{{tracking_pixel}}\n</body></html>';
 }
 function emailTemplatePreviewHtml(source, subject, body) {
- const bodyHtml=escapeHtml(String(body||'Preview message from AIRVOX.').replaceAll(String.fromCharCode(13),'')).split(String.fromCharCode(10)).join('<br>');
+ const bodyHtml=previewMessageHtml(body||'Preview message from AIRVOX.');
  const cta='<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td style="padding:12px 18px;background:#f26722;border-radius:6px;color:#fff;font-weight:bold">Discuss Your Shipment →</td></tr></table>';
  const attachment='<div style="padding:13px;background:#f4f6f8;border:1px solid #e4e8ed"><b>Company Profile Attached</b><br><span style="font-size:12px;color:#68778b">Explore our services, network and capabilities in detail.</span></div>';
  const values={

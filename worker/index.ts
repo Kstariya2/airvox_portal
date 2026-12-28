@@ -359,6 +359,75 @@ const DEFAULT_EMAIL_TEMPLATE_GROWTH_HTML = `<!doctype html>
 </html>`;
 
 
+function sanitizeEmailMessageHtml(value:string):string {
+ let html=String(value||'').slice(0,50000);
+ html=html.replace(/<!--([\s\S]*?)-->/g,'');
+ html=html.replace(/<\s*(script|style|iframe|object|embed|form|input|button|video|audio|svg|math)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,'');
+ html=html.replace(/<\s*(script|style|iframe|object|embed|form|input|button|video|audio|svg|math)\b[^>]*\/?>/gi,'');
+ html=html.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,'');
+ html=html.replace(/\s+contenteditable\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,'');
+ const allowed=new Set(['p','br','strong','b','em','i','u','s','strike','ul','ol','li','blockquote','h2','h3','h4','a','span','div','font','hr']);
+ const voidTags=new Set(['br','hr']);
+ html=html.replace(/<\s*(\/?)\s*([a-z][a-z0-9:-]*)\b([^>]*)>/gi,(whole,closing,rawTag,attrs)=>{
+  const tag=String(rawTag).toLowerCase();
+  if(!allowed.has(tag))return '';
+  if(voidTags.has(tag))return '<'+tag+'>';
+  if(String(closing)==='/')return '</'+tag+'>';
+  let safeAttrs='';
+  if(tag==='a'){
+   const hrefMatch=String(attrs).match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+   const href=String(hrefMatch?.[1]??hrefMatch?.[2]??hrefMatch?.[3]??'').trim();
+   const normalised=href.replace(/[\u0000-\u0020]+/g,'');
+   if(/^(https?:\/\/|mailto:|tel:)/i.test(normalised))safeAttrs+=' href="'+escapeHtml(normalised)+'"';
+  }
+  if(tag==='font'){
+   const colorMatch=String(attrs).match(/\bcolor\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+   const color=String(colorMatch?.[1]??colorMatch?.[2]??colorMatch?.[3]??'').trim();
+   if(/^(#[0-9a-f]{3,8}|[a-z]{1,20})$/i.test(color))safeAttrs+=' color="'+escapeHtml(color)+'"';
+   const sizeMatch=String(attrs).match(/\bsize\s*=\s*(?:"([1-7])"|'([1-7])'|([1-7])(?:\s|$))/i);
+   const size=String(sizeMatch?.[1]??sizeMatch?.[2]??sizeMatch?.[3]??'');
+   if(size)safeAttrs+=' size="'+size+'"';
+  }
+  const styleMatch=String(attrs).match(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  const styleRaw=String(styleMatch?.[1]??styleMatch?.[2]??'');
+  const declarations:string[]=[];
+  for(const part of styleRaw.split(';')){
+   const split=part.split(':');if(split.length<2)continue;
+   const property=split.shift()!.trim().toLowerCase(),value=split.join(':').trim().toLowerCase();
+   if(['color','background-color'].includes(property)&&(/^(#[0-9a-f]{3,8}|[a-z]{1,20})$/i.test(value)||/^(rgb|rgba)\([0-9,.%\s]+\)$/i.test(value)))declarations.push(property+':'+value);
+   else if(property==='font-size'&&/^\d{1,3}(?:\.\d{1,2})?(?:px|pt|em|rem|%)$/.test(value))declarations.push(property+':'+value);
+   else if(property==='font-weight'&&/^(normal|bold|[1-9]00)$/.test(value))declarations.push(property+':'+value);
+   else if(property==='font-style'&&/^(normal|italic|oblique)$/.test(value))declarations.push(property+':'+value);
+   else if(property==='text-decoration'&&/^(none|underline|line-through)$/.test(value))declarations.push(property+':'+value);
+   else if(property==='text-align'&&/^(left|center|right|justify)$/.test(value))declarations.push(property+':'+value);
+   else if(property==='line-height'&&/^(?:[0-9](?:\.[0-9]{1,2})?|[0-9]{1,3}(?:px|%))$/.test(value))declarations.push(property+':'+value);
+  }
+  if(declarations.length)safeAttrs+=' style="'+escapeHtml(declarations.join(';'))+'"';
+  return '<'+tag+safeAttrs+'>';
+ });
+ return html.trim();
+}
+function normalizeEmailMessageHtml(value:string):string {
+ const raw=String(value||'').trim().slice(0,50000);
+ const hasMarkup=/<\/?[a-z][a-z0-9:-]*(?:\s[^>]*)?>/i.test(raw);
+ const source=hasMarkup?raw:escapeHtml(stripAirvoxSignoff(raw)).replace(/\r?\n/g,'<br>');
+ return sanitizeEmailMessageHtml(source);
+}
+function messageHtmlToPlainText(value:string):string {
+ return sanitizeEmailMessageHtml(String(value||''))
+  .replace(/<br\s*\/?>/gi,'\n')
+  .replace(/<\/li>/gi,'\n')
+  .replace(/<\/p>|<\/div>|<\/blockquote>|<\/h[2-4]>/gi,'\n')
+  .replace(/<li\b[^>]*>/gi,'• ')
+  .replace(/<[^>]*>/g,'')
+  .replace(/&nbsp;/gi,' ')
+  .replace(/&amp;/gi,'&').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>')
+  .replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'")
+  .replace(/&#(\d+);/g,(_m,code)=>{const n=Number(code);return Number.isInteger(n)&&n>=0&&n<=0x10ffff?String.fromCodePoint(n):'';})
+  .replace(/&#x([0-9a-f]+);/gi,(_m,code)=>{const n=parseInt(code,16);return Number.isInteger(n)&&n>=0&&n<=0x10ffff?String.fromCodePoint(n):'';})
+  .replace(/\n{3,}/g,'\n\n').trim();
+}
+
 function sanitizeEmailTemplateHtml(value:string):string {
  let html=String(value||'').slice(0,50000);
  html=html.replace(/<\s*(script|iframe|object|embed|form|input|button|video|audio)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi,'');
@@ -377,7 +446,7 @@ function validateEmailTemplate(value:string):string {
  return html;
 }
 function compileEmailTemplate(templateHtml:string,bodyText:string,ctaLabel:string|null,ctaUrl:string|null,attachmentUrl:string|null,unsubscribeUrl:string,trackingUrl:string,attachmentNames:string[],logoSrc:string,subject:string):string {
- const bodyHtml=escapeHtml(stripAirvoxSignoff(bodyText)).replace(/\r?\n/g,'<br>');
+ const bodyHtml=normalizeEmailMessageHtml(bodyText);
  const cta=ctaLabel&&ctaUrl?'<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td bgcolor="#f26722" style="border-radius:6px"><a href="'+escapeHtml(ctaUrl)+'" style="display:inline-block;padding:13px 21px;color:#ffffff;font-size:13px;font-weight:bold;text-decoration:none">'+escapeHtml(ctaLabel)+' &nbsp;&#8594;</a></td></tr></table>':'';
  const attachmentLink=attachmentUrl?'<p><a href="'+escapeHtml(attachmentUrl)+'" style="color:#f26722;font-weight:bold;text-decoration:none">View online document &#8599;</a></p>':'';
  const attachmentHtml=attachmentNames.length?'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f4f6f8;border:1px solid #e4e8ed;border-radius:7px"><tr><td style="padding:13px 15px"><div style="color:#10233e;font-size:13px;font-weight:bold">Company Profile Attached</div><div style="margin-top:5px;color:#68778b;font-size:11px;line-height:1.5">Explore our services, network and capabilities in detail.</div><div style="margin-top:7px;color:#68778b;font-size:10px">'+attachmentNames.map(x=>'&#8226; '+escapeHtml(x)).join('<br>')+'</div></td></tr></table>':'';
@@ -468,7 +537,7 @@ async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,r
  const trackingSig=campaign.track_opens?await hmac('open:'+recipientId,env.UNSUBSCRIBE_SECRET||''):'';
  const trackingUrl=trackingSig?baseUrl+'/open/'+encodeURIComponent(recipientId)+'?sig='+trackingSig:'';
  const names=attachments.map((item:any)=>item.filename);
- const plain=stripAirvoxSignoff(String(campaign.body))+(campaign.attachment_url?'\n\nOnline document: '+campaign.attachment_url:'')+'\n\nAttachments: '+names.join(', ')+'\n\nAIRVOX Logistics\n+91 8700938034\nairvoxlogistics@gmail.com\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: '+unsubscribeUrl;
+ const plain=stripAirvoxSignoff(messageHtmlToPlainText(String(campaign.body)))+(campaign.attachment_url?'\n\nOnline document: '+campaign.attachment_url:'')+'\n\nAttachments: '+names.join(', ')+'\n\nAIRVOX Logistics\n+91 8700938034\nairvoxlogistics@gmail.com\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: '+unsubscribeUrl;
  const template=validateEmailTemplate(String(campaign.email_template_html||DEFAULT_EMAIL_TEMPLATE_HTML));
  const html=compileEmailTemplate(template,campaign.body,campaign.cta_label,campaign.cta_url,campaign.attachment_url,unsubscribeUrl,trackingUrl,names,logoSrc,subject);
  const mixed='airvox_mixed_'+crypto.randomUUID().replace(/-/g,''),related='airvox_related_'+crypto.randomUUID().replace(/-/g,''),alt='airvox_alt_'+crypto.randomUUID().replace(/-/g,'');
@@ -651,6 +720,43 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
 
+  if(path==='/saved-messages'&&method==='GET'){
+    const rows=await env.DB.prepare('SELECT id,name,content_html,created_at,updated_at FROM saved_messages WHERE user_id=? ORDER BY updated_at DESC,name COLLATE NOCASE ASC').bind(user.id).all<any>();
+    return json({messages:rows.results||[]});
+  }
+  if(path==='/saved-messages'&&method==='POST'){
+    const input=await body<{name:string;contentHtml:string}>(request);
+    const name=String(input.name||'').trim().slice(0,80);
+    const raw=String(input.contentHtml||'');
+    const content=normalizeEmailMessageHtml(raw);
+    if(name.length<2)return fail('Give this saved message a name of at least 2 characters.');
+    if(raw.length>50000||!messageHtmlToPlainText(content)||messageHtmlToPlainText(content).length>12000)return fail('Write a message before saving it (maximum 12,000 text characters).');
+    const messageId=id(),stamp=now();
+    try{
+      await env.DB.prepare('INSERT INTO saved_messages(id,user_id,name,content_html,created_at,updated_at) VALUES(?,?,?,?,?,?)').bind(messageId,user.id,name,content,stamp,stamp).run();
+    }catch{return fail('A saved message with that name already exists. Choose another name or update the existing message.',409);}
+    return json({success:true,message:{id:messageId,name,content_html:content,created_at:stamp,updated_at:stamp}},201);
+  }
+  const savedMessageMatch=path.match(/^\/saved-messages\/([^/]+)$/);
+  if(savedMessageMatch&&method==='PUT'){
+    const messageId=decodeURIComponent(savedMessageMatch[1]);
+    const existing=await env.DB.prepare('SELECT id FROM saved_messages WHERE id=? AND user_id=?').bind(messageId,user.id).first<any>();
+    if(!existing)return fail('Saved message not found.',404);
+    const input=await body<{name:string;contentHtml:string}>(request);
+    const name=String(input.name||'').trim().slice(0,80),raw=String(input.contentHtml||''),content=normalizeEmailMessageHtml(raw);
+    if(name.length<2)return fail('Give this saved message a name of at least 2 characters.');
+    if(raw.length>50000||!messageHtmlToPlainText(content)||messageHtmlToPlainText(content).length>12000)return fail('Write a message before saving it (maximum 12,000 text characters).');
+    try{await env.DB.prepare('UPDATE saved_messages SET name=?,content_html=?,updated_at=? WHERE id=? AND user_id=?').bind(name,content,now(),messageId,user.id).run();}
+    catch{return fail('A saved message with that name already exists. Choose another name.',409);}
+    return json({success:true,message:{id:messageId,name,content_html:content}});
+  }
+  if(savedMessageMatch&&method==='DELETE'){
+    const messageId=decodeURIComponent(savedMessageMatch[1]);
+    const result=await env.DB.prepare('DELETE FROM saved_messages WHERE id=? AND user_id=?').bind(messageId,user.id).run();
+    if(!result.meta.changes)return fail('Saved message not found.',404);
+    return json({success:true});
+  }
+
   if (path === '/email-templates' && method === 'GET') {
     await env.DB.prepare("INSERT INTO email_templates(id,name,html,is_builtin,is_default,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,html=excluded.html,is_builtin=1,updated_at=excluded.updated_at")
       .bind('builtin-airvox-minimal','AIRVOX Minimal',DEFAULT_EMAIL_TEMPLATE_HTML,1,1,user.id,now(),now()).run();
@@ -818,8 +924,9 @@ async function api(request: Request, env: Env): Promise<Response> {
     if(!contentType)return fail('Unsupported file type. Use PDF, images, Word, Excel, CSV or TXT.');
     upload.push({id:id(),filename,contentType,size:file.size,data:new Uint8Array(await file.arrayBuffer())});
    }
-   const name=String(input.name||'New campaign').trim().slice(0,100),subject=String(input.subject||'').trim(),message=String(input.message||'').trim();
-   if(!subject||subject.length>180||!message||message.length>12000)return fail('Add a subject and message (maximum 12,000 characters).');
+   const name=String(input.name||'New campaign').trim().slice(0,100),subject=String(input.subject||'').trim(),rawMessage=String(input.message||'').trim();
+   const message=normalizeEmailMessageHtml(rawMessage),plainMessage=messageHtmlToPlainText(message);
+   if(!subject||subject.length>180||!plainMessage||plainMessage.length>12000||rawMessage.length>50000)return fail('Add a subject and message (maximum 12,000 text characters).');
    const selectedTemplate=await env.DB.prepare('SELECT id,name,html FROM email_templates WHERE id=?').bind(input.templateId).first<any>();
    if(!selectedTemplate)return fail('The selected email design no longer exists. Refresh the template list and choose another.',409);
    let selectedTemplateHtml='';try{selectedTemplateHtml=validateEmailTemplate(String(selectedTemplate.html||''));}catch(error){return fail(error instanceof Error?error.message:'The selected email template is invalid.',409);}
