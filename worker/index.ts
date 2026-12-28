@@ -393,7 +393,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const input = await body<{ provider: string; senderName: string; senderAddress: string; smtpHost: string; smtpPort: number; appPassword: string }>(request);
     const provider = input.provider === 'zoho' ? 'zoho' : 'gmail';
     const requestedHost = String(input.smtpHost || '').trim().toLowerCase();
-    if (provider === 'zoho' && !/^(smtp|smtppro)\\.zoho\\.(com|in|eu)$/.test(requestedHost)) return fail('Choose a valid Zoho SMTP server host.');
+    if (provider === 'zoho' && !/^(smtp|smtppro)\.zoho\.(com|in|eu)$/.test(requestedHost)) return fail('Choose a valid Zoho SMTP server host.');
     const host = provider === 'gmail' ? 'smtp.gmail.com' : requestedHost;
     const email = String(input.senderAddress || '').trim().toLowerCase();
     const password = String(input.appPassword || '').replace(/\s/g, '');
