@@ -153,7 +153,7 @@ function pill(status) {
 }
 async function showPasswordChange() {
   $('#pageTitle').textContent = 'Set a new password';
-  $('.nav-btn').forEach(function (button) { button.disabled = true; });
+  $$('.nav-btn').forEach(function (button) { button.disabled = true; });
   $('#pageContent').innerHTML =
     '<div class="welcome"><div><div class="kicker">FIRST SIGN-IN SECURITY</div><h2>Choose your own password</h2><p>Your temporary staff password must be replaced before you can use the workspace.</p></div></div>' +
     '<div class="panel" style="max-width:560px"><form id="firstPasswordForm"><div class="field"><label>New password<input name="newPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="At least 12 characters"></label></div><div class="field"><label>Confirm new password<input name="confirmPassword" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="Enter it again"></label></div><div class="mail-note">Use a unique password and do not share it with anyone. The temporary password stops working after this change.</div><div class="form-actions"><button class="btn btn-primary" type="submit">Save new password</button></div></form></div>';
@@ -171,7 +171,7 @@ async function showPasswordChange() {
       await api('/change-password', { method: 'POST', body: JSON.stringify({ newPassword: newPassword, confirmPassword: confirmPassword }) });
       currentUser.mustChangePassword = false;
       toast('Password updated. Welcome to AIRVOX.');
-      $('.nav-btn').forEach(function (item) { item.disabled = false; });
+      $$('.nav-btn').forEach(function (item) { item.disabled = false; });
       await navigate('overview');
     } catch (error) {
       toast(error.message);
