@@ -55,7 +55,7 @@ function renderAuth() {
         '</form>' +
         '<div id="authMessage" class="auth-error hidden"></div>' +
         '<div class="auth-help">' + (setup ? 'Keep the setup token private. It can only be used once. Never enter your normal Google account password here.' : 'Your session uses a secure, HTTP-only browser cookie. Sign out when you finish using a shared device.') + '</div>' +
-        '<a class="auth-back" href="/">← Back to AIRVOX website</a>' +
+        '<div class="auth-back">AIRVOX LOGISTICS · PRIVATE BUSINESS PORTAL</div>' +
         '<div class="auth-card-foot"><span>© ' + new Date().getFullYear() + ' AIRVOX LOGISTICS</span><span>PRIVATE · SECURE · CONNECTED</span></div>' +
       '</section>' +
     '</div>';
@@ -84,7 +84,7 @@ function shell() {
   $('#appRoot').classList.remove('hidden');
   $('#appRoot').innerHTML =
     '<aside class="sidebar" id="sidebar">' +
-      '<a class="portal-brand" href="/"><span class="brand-logo-frame"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt=""></span><span><b>AIRVOX</b><small>LOGISTICS / PORTAL</small></span></a>' +
+      '<a class="portal-brand" href="/portal.html"><span class="brand-logo-frame"><img src="https://airvoxlogistics.co.in/assets/logo_hq.png" alt=""></span><span><b>AIRVOX</b><small>LOGISTICS / PORTAL</small></span></a>' +
       '<div class="side-label">WORKSPACE</div>' +
       '<button class="nav-btn active" data-page="overview"><span>▦</span> Overview</button>' +
       '<button class="nav-btn" data-page="quotes"><span>⌑</span> Quote enquiries</button>' +
@@ -95,7 +95,7 @@ function shell() {
       '<div class="sidebar-bottom"><div class="user-badge">A</div><div class="user-info"><b>' + escapeHtml(currentUser.email) + '</b><small>Administrator</small></div><button class="logout" id="logoutBtn" title="Sign out">↗</button></div>' +
     '</aside>' +
     '<main class="main">' +
-      '<header class="topbar"><div class="topbar-left"><button class="mobile-nav" id="mobileNav" aria-label="Open navigation">☰</button><div><div class="kicker">AIRVOX LOGISTICS / OPERATIONS</div><h1 id="pageTitle">Overview</h1></div></div><div class="topbar-right"><span class="online">PRIVATE WORKSPACE</span><a class="btn btn-light btn-small" href="/">View website ↗</a></div></header>' +
+      '<header class="topbar"><div class="topbar-left"><button class="mobile-nav" id="mobileNav" aria-label="Open navigation">☰</button><div><div class="kicker">AIRVOX LOGISTICS / OPERATIONS</div><h1 id="pageTitle">Overview</h1></div></div><div class="topbar-right"><span class="online">PRIVATE WORKSPACE</span><a class="btn btn-light btn-small" href="/portal.html">Portal home ↗</a></div></header>' +
       '<section class="content" id="pageContent"></section>' +
       '<footer class="app-footer">© ' + new Date().getFullYear() + ' AIRVOX LOGISTICS · SECURE BUSINESS WORKSPACE</footer>' +
     '</main>';
@@ -116,7 +116,7 @@ async function boot() {
     shell();
     await navigate(currentPage);
   } catch (error) {
-    $('#authRoot').innerHTML = '<div class="auth-card"><h1>Portal unavailable</h1><p>' + escapeHtml(error.message) + '</p><a href="/" style="color:#267ca1">Back to website</a></div>';
+    $('#authRoot').innerHTML = '<div class="auth-card"><h1>Portal unavailable</h1><p>' + escapeHtml(error.message) + '</p><a href="/portal.html" style="color:#267ca1">Reload portal</a></div>';
     $('#authRoot').classList.remove('hidden');
   }
 }
@@ -167,7 +167,7 @@ async function showQuotes() {
   const data = await api('/quotes');
   const quotes = data.quotes || [];
   $('#pageContent').innerHTML =
-    '<div class="welcome"><div><div class="kicker">CUSTOMER ENQUIRIES</div><h2>Quote enquiries</h2><p>Requests submitted from the public AIRVOX website.</p></div><span class="status new">' + quotes.filter(function (q) { return q.status === 'new'; }).length + ' NEW</span></div>' +
+    '<div class="welcome"><div><div class="kicker">CUSTOMER ENQUIRIES</div><h2>Quote enquiries</h2><p>Shipment enquiries received by the AIRVOX portal.</p></div><span class="status new">' + quotes.filter(function (q) { return q.status === 'new'; }).length + ' NEW</span></div>' +
     '<div class="panel"><div class="panel-head"><h3>Incoming shipment requests</h3><span class="muted">' + quotes.length + ' RECORDS</span></div>' +
     (quotes.length ? quotes.map(function (q) {
       const details = [q.service, q.origin && q.destination ? q.origin + ' → ' + q.destination : (q.origin || q.destination), q.phone].filter(Boolean).join(' · ');

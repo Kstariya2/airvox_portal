@@ -1,14 +1,6 @@
-# AIRVOX Logistics Website & Business Portal
+# AIRVOX Logistics Business Portal
 
-A responsive AIRVOX Logistics public website and authenticated operations portal, built with plain HTML, CSS and JavaScript and hosted on Cloudflare Workers.
-
-## Public website
-
-- Premium logistics homepage inspired by the AIRVOX brand and existing company website.
-- Air freight, ocean freight (FCL/LCL), land transport, warehousing, supply-chain support, customs support, project cargo and e-commerce logistics.
-- Shipment enquiry form stored server-side in Cloudflare D1.
-- New Delhi contact details and direct telephone, email and WhatsApp links.
-- No unverified shipment-volume, on-time-delivery or country-count claims.
+An authenticated AIRVOX Logistics operations portal, built with plain HTML, CSS and JavaScript and hosted on Cloudflare Workers. The Worker root URL redirects to /portal.html; no public marketing homepage is hosted in this repository.
 
 ## Private business portal
 
@@ -17,6 +9,7 @@ Open /portal.html and create the first administrator using the one-time setup to
 - Private admin login using a hashed password and HTTP-only session cookie.
 - Quote enquiry inbox with status updates.
 - Gmail SMTP configuration using a Google App Password, not the normal Google account password.
+- Zoho Mail SMTP configuration with selectable provider and supported regional SMTP hosts.
 - Credentials encrypted with AES-GCM before storage in D1. The encryption key remains a Cloudflare Worker secret.
 - Campaign creation, per-recipient delivery queue, campaign history and per-recipient status tracking.
 - 100 unique addresses per campaign maximum.
@@ -44,8 +37,8 @@ Run npm install and npm run dev.
 
 For local API development, create a local .dev.vars from .dev.vars.example with development-only secret values. Never commit .dev.vars.
 
-## Gmail setup
+## Email provider setup
 
-In the private portal, open Email settings and enter the sender email plus a Google App Password. Do not enter a normal Google account password. Save the settings and run Test connection; the test validates SMTP authentication but sends no email.
+In the private portal, open Email settings and choose Gmail or Zoho Mail. Use a provider-specific app password, not your normal account password. Save the settings and run Test connection; the test validates SMTP authentication but sends no email.
 
 Campaigns are sent one recipient at a time through the Queue. Sender-provider quotas and anti-abuse policies still apply.

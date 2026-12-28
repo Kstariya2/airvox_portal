@@ -476,7 +476,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     let response: Response;
-    if (url.pathname.startsWith('/api/')) response = await api(request, env);
+    if (url.pathname === '/' || url.pathname === '/index.html') response = Response.redirect(new URL('/portal.html', url).toString(), 302);
+    else if (url.pathname.startsWith('/api/')) response = await api(request, env);
     else if (url.pathname === '/unsubscribe') response = await unsubscribe(request, env);
     else response = await env.ASSETS.fetch(request);
     const headers = new Headers(response.headers);
