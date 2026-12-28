@@ -155,13 +155,13 @@ async function testSmtp(config: MailConfig, password: string) {
   try { await smtpCommand(conn, 'NOOP', [250]); }
   finally { await smtpClose(conn); }
 }
-function htmlForEmail(bodyText: string, ctaLabel: string | null, ctaUrl: string | null, attachmentUrl: string | null, unsubscribeUrl: string) {
+function htmlForEmail(bodyText: string, ctaLabel: string | null, ctaUrl: string | null, attachmentUrl: string | null, unsubscribeUrl: string, trackingPixelUrl = '') {
   const text = escapeHtml(bodyText).replace(/\r?\n/g, '<br>');
   const cta = ctaLabel && ctaUrl ? `<p style="margin:28px 0"><a href="${escapeHtml(ctaUrl)}" style="background:#176fc2;color:#fff;padding:13px 20px;border-radius:7px;text-decoration:none;font-weight:700">${escapeHtml(ctaLabel)}</a></p>` : '';
   const attachment = attachmentUrl ? `<p style="margin:18px 0"><a href="${escapeHtml(attachmentUrl)}" style="color:#176fc2">View attached document / PDF</a></p>` : '';
-  return `<!doctype html><html><body style="margin:0;background:#f4f7fb;font-family:Arial,sans-serif;color:#25344a"><div style="max-width:640px;margin:32px auto;background:#fff;border:1px solid #e5eaf1;border-radius:12px;overflow:hidden"><div style="padding:24px 32px;background:#0b1b32;color:#fff;font-size:20px;font-weight:700;letter-spacing:2px">AIRVOX</div><div style="padding:32px;line-height:1.75;font-size:15px">${text}${cta}${attachment}<p style="margin-top:30px">Regards,<br><strong>AIRVOX Logistics Team</strong><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></p></div><div style="padding:18px 32px;background:#f7f9fc;border-top:1px solid #e7edf4;font-size:11px;color:#718096">You are receiving this business message from AIRVOX. <a href="${unsubscribeUrl}">Unsubscribe</a> from future messages.</div></div></body></html>`;
+  return `<!doctype html><html><body style="margin:0;background:#f4f7fb;font-family:Arial,sans-serif;color:#25344a"><div style="max-width:640px;margin:32px auto;background:#fff;border:1px solid #e5eaf1;border-radius:12px;overflow:hidden"><div style="padding:24px 32px;background:#0b1b32;color:#fff;font-size:20px;font-weight:700;letter-spacing:2px">AIRVOX</div><div style="padding:32px;line-height:1.75;font-size:15px">${text}${cta}${attachment}<p style="margin-top:30px">Regards,<br><strong>AIRVOX Logistics Team</strong><br><a href="https://airvoxlogistics.co.in">airvoxlogistics.co.in</a></p></div><div style="padding:18px 32px;background:#f7f9fc;border-top:1px solid #e7edf4;font-size:11px;color:#718096">${trackingPixelUrl ? '<p style="margin:0 0 8px">This email includes optional open analytics. Loading images may register an open; email privacy features can affect accuracy.</p>' : ''}You are receiving this business message from AIRVOX. <a href="${unsubscribeUrl}">Unsubscribe</a> from future messages.</div></div>${trackingPixelUrl ? `<img src="${escapeHtml(trackingPixelUrl)}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;opacity:0">` : ''}</body></html>`;
 }
-async function sendOne(env: Env, campaign: any, recipient: string, config: MailConfig) {
+async function sendOne(env: Env, campaign: any, recipient: string, config: MailConfig, recipientId: string) {
   const password = await decryptCredential(config.encrypted_password, config.password_iv, env);
   const conn = await smtpConnect(config, password);
   const senderName = config.sender_name.replace(/[\r\n]/g, ' ').slice(0, 100);
@@ -169,9 +169,12 @@ async function sendOne(env: Env, campaign: any, recipient: string, config: MailC
   const sig = await hmac(recipient.toLowerCase(), env.UNSUBSCRIBE_SECRET || '');
   const baseUrl = String(campaign.app_base_url || 'https://airvoxlogistics.co.in').replace(/\/$/, '');
   const unsubscribeUrl = `${baseUrl}/unsubscribe?email=${encodeURIComponent(recipient)}&sig=${sig}`;
+  const trackingSignature = campaign.track_opens ? await hmac(`open:${recipientId}`, env.UNSUBSCRIBE_SECRET || '') : '';
+  const trackingUrl = trackingSignature ? `${baseUrl}/open/${encodeURIComponent(recipientId)}?sig=${trackingSignature}` : '';
+  const trackingNote = trackingUrl ? '\n\nNote: This email includes optional open analytics. Loading images may register an open; email privacy protections can affect accuracy.' : '';
   const attachmentLine = campaign.attachment_url ? `\n\nDocument / PDF: ${campaign.attachment_url}` : '';
-  const plain = `${campaign.body}${attachmentLine}\n\nRegards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: ${unsubscribeUrl}`;
-  const html = htmlForEmail(campaign.body, campaign.cta_label, campaign.cta_url, campaign.attachment_url, unsubscribeUrl);
+  const plain = `${campaign.body}${attachmentLine}${trackingNote}\n\nRegards,\nAIRVOX Logistics Team\nhttps://airvoxlogistics.co.in\n\nUnsubscribe: ${unsubscribeUrl}`;
+  const html = htmlForEmail(campaign.body, campaign.cta_label, campaign.cta_url, campaign.attachment_url, unsubscribeUrl, trackingUrl);
   const boundary = `airvox_${crypto.randomUUID().replace(/-/g, '')}`;
   const message = [
     `From: ${encodeHeader(senderName)} <${config.sender_address}>`,
@@ -330,7 +333,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   }
 
   if (path === '/campaigns' && method === 'GET') {
-    const campaigns = await env.DB.prepare('SELECT id,name,subject,status,total_recipients,sent_count,failed_count,created_at,completed_at FROM campaigns ORDER BY created_at DESC LIMIT 100').all();
+    const campaigns = await env.DB.prepare(`SELECT campaigns.id,campaigns.name,campaigns.subject,campaigns.status,campaigns.total_recipients,campaigns.sent_count,campaigns.failed_count,campaigns.created_at,campaigns.completed_at,campaigns.track_opens,(SELECT COUNT(*) FROM recipients WHERE recipients.campaign_id=campaigns.id AND recipients.first_opened_at IS NOT NULL) AS opened_count FROM campaigns ORDER BY campaigns.created_at DESC LIMIT 100`).all();
     return json({ campaigns: campaigns.results });
   }
 
@@ -338,12 +341,12 @@ async function api(request: Request, env: Env): Promise<Response> {
     const campaignId = path.split('/')[2];
     const campaign = await env.DB.prepare('SELECT * FROM campaigns WHERE id=?').bind(campaignId).first<any>();
     if (!campaign) return fail('Campaign not found.', 404);
-    const recipients = await env.DB.prepare('SELECT id,email,status,error_message,sent_at FROM recipients WHERE campaign_id=? ORDER BY created_at ASC').bind(campaignId).all();
+    const recipients = await env.DB.prepare('SELECT id,email,status,error_message,sent_at,first_opened_at FROM recipients WHERE campaign_id=? ORDER BY created_at ASC').bind(campaignId).all();
     return json({ campaign, recipients: recipients.results });
   }
 
   if (path === '/campaigns' && method === 'POST') {
-    const input = await body<{ name: string; subject: string; message: string; recipients: string[]; ctaLabel?: string; ctaUrl?: string; attachmentUrl?: string; consentConfirmed: boolean }>(request);
+    const input = await body<{ name: string; subject: string; message: string; recipients: string[]; ctaLabel?: string; ctaUrl?: string; attachmentUrl?: string; consentConfirmed: boolean; trackOpens?: boolean }>(request);
     const name = String(input.name || 'New campaign').trim().slice(0, 100);
     const subject = String(input.subject || '').trim();
     const message = String(input.message || '').trim();
@@ -370,7 +373,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (cleanUrl && !/^https:\/\//i.test(cleanUrl)) return fail('CTA link must start with https://.');
     if (attachmentUrl && !/^https:\/\//i.test(attachmentUrl)) return fail('Document link must start with https://.');
     const createdAt = now();
-    await env.DB.prepare('INSERT INTO campaigns(id,name,subject,body,cta_label,cta_url,attachment_url,status,total_recipients,created_by,created_at,consent_confirmed,app_base_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?)').bind(campaignId, name, subject, message, String(input.ctaLabel || '').slice(0, 80) || null, cleanUrl || null, attachmentUrl || null, 'queued', allowed.length, user.id, createdAt, url.origin).run();
+    await env.DB.prepare('INSERT INTO campaigns(id,name,subject,body,cta_label,cta_url,attachment_url,status,total_recipients,created_by,created_at,consent_confirmed,app_base_url,track_opens) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?)').bind(campaignId, name, subject, message, String(input.ctaLabel || '').slice(0, 80) || null, cleanUrl || null, attachmentUrl || null, 'queued', allowed.length, user.id, createdAt, url.origin, input.trackOpens ? 1 : 0).run();
     const statements = allowed.map(email => env.DB.prepare('INSERT INTO recipients(id,campaign_id,email,status,created_at) VALUES(?,?,?,?,?)').bind(id(), campaignId, email, 'pending', createdAt));
     await env.DB.batch(statements);
     try {
@@ -436,6 +439,38 @@ async function unsubscribe(request: Request, env: Env) {
   return new Response('<!doctype html><html><body style="font-family:Arial;background:#f4f7fb;padding:48px;color:#172b45"><main style="max-width:520px;margin:auto;background:white;padding:32px;border-radius:12px"><h2>You are unsubscribed</h2><p>This email address has been added to the AIRVOX suppression list.</p></main></body></html>', { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
+
+const OPEN_PIXEL = Uint8Array.from([71,73,70,56,57,97,1,0,1,0,128,0,0,0,0,0,255,255,255,33,249,4,1,0,0,0,0,44,0,0,0,0,1,0,1,0,0,2,2,68,1,0,59]);
+async function trackOpen(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+  const match = url.pathname.match(/^\\/open\\/([0-9a-f-]{36})$/i);
+  if (!match || !env.UNSUBSCRIBE_SECRET) return new Response(null, { status: 404 });
+  const recipientId = match[1];
+  const signature = url.searchParams.get('sig') || '';
+  const expected = await hmac('open:' + recipientId, env.UNSUBSCRIBE_SECRET);
+  if (!safeEqual(signature, expected)) return new Response(null, { status: 404 });
+  try {
+    const eligible = await env.DB.prepare('SELECT recipients.id FROM recipients JOIN campaigns ON campaigns.id=recipients.campaign_id WHERE recipients.id=? AND campaigns.track_opens=1').bind(recipientId).first<{ id: string }>();
+    if (!eligible) return new Response(null, { status: 404 });
+    if (request.method === 'GET') {
+      await env.DB.prepare('UPDATE recipients SET first_opened_at=COALESCE(first_opened_at,?) WHERE id=?').bind(now(), recipientId).run();
+    }
+  } catch {
+    // Analytics failures must not affect normal email rendering.
+  }
+  return new Response(request.method === 'HEAD' ? null : OPEN_PIXEL, {
+    status: 200,
+    headers: {
+      'content-type': 'image/gif',
+      'content-length': String(OPEN_PIXEL.length),
+      'cache-control': 'no-store, no-cache, must-revalidate, private',
+      pragma: 'no-cache',
+      expires: '0',
+    },
+  });
+}
+
 async function consumeQueue(batch: MessageBatch<{ campaignId: string }>, env: Env) {
   for (const message of batch.messages) {
     const campaignId = message.body.campaignId;
@@ -457,7 +492,7 @@ async function consumeQueue(batch: MessageBatch<{ campaignId: string }>, env: En
     await env.DB.prepare('UPDATE campaigns SET status=\'sending\' WHERE id=?').bind(campaignId).run();
     try {
       if (!mail) throw new Error('Sender settings were removed before sending.');
-      await sendOne(env, campaign, next.email, mail);
+      await sendOne(env, campaign, next.email, mail, next.id);
       await env.DB.prepare('UPDATE recipients SET status=\'sent\',sent_at=?,error_message=NULL WHERE id=?').bind(now(), next.id).run();
       await env.DB.prepare('UPDATE campaigns SET sent_count=sent_count+1 WHERE id=?').bind(campaignId).run();
     } catch (error) {
@@ -478,6 +513,7 @@ export default {
     let response: Response;
     if (url.pathname === '/' || url.pathname === '/index.html') response = Response.redirect(new URL('/portal.html', url).toString(), 302);
     else if (url.pathname.startsWith('/api/')) response = await api(request, env);
+    else if (url.pathname.startsWith('/open/')) response = await trackOpen(request, env);
     else if (url.pathname === '/unsubscribe') response = await unsubscribe(request, env);
     else response = await env.ASSETS.fetch(request);
     const headers = new Headers(response.headers);
