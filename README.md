@@ -12,6 +12,7 @@ Open /portal.html and create the first administrator using the one-time setup to
 - Zoho Mail SMTP configuration with selectable provider and supported regional SMTP hosts.
 - Credentials encrypted with AES-GCM before storage in D1. The encryption key remains a Cloudflare Worker secret.
 - Campaign creation, per-recipient delivery queue, campaign history and per-recipient status tracking.
+- Optional, opt-in open detection with a visible email disclosure; stores only the first detected timestamp (no IP, location or device fingerprint). Open detection is not proof of reading and may be inaccurate because of email privacy proxies.
 - 100 unique addresses per campaign maximum.
 - Unsubscribe links and suppression list.
 - Sends only after an explicit recipient-permission confirmation. Do not use scraped, purchased or unsolicited bulk lists.
