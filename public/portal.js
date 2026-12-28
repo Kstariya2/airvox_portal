@@ -8,6 +8,8 @@ let latestCredential = null;
 let automaticProfileSize = 0;
 let attachmentBudgetBytes = 17 * 1024 * 1024;
 let emailTemplatesCache = [];
+let returnToOutreachAfterTemplateSave = false;
+let lastSelectedEmailTemplateId = '';
 
 function escapeHtml(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -305,7 +307,7 @@ async function showOutreach(){
  '<div class="compose-fields"><div class="compose-row"><label>Campaign</label><input name="name" required maxlength="100" placeholder="e.g. Export freight introduction"></div>'+
  '<div class="compose-row"><label>To</label><input name="recipients" required placeholder="Add email addresses, separated by commas"><small id="recipientCount">0 / 100</small></div>'+
  '<div class="compose-row"><label>Subject</label><input name="subject" required maxlength="180" placeholder="A logistics enquiry from AIRVOX"></div></div>'+
- '<div class="compose-toolbar"><span>MESSAGE</span><select id="messageTemplate"><option value="">Quick template…</option><option value="intro">Freight introduction</option><option value="followup">Business follow-up</option><option value="quote">Quote follow-up</option></select><span>DESIGN</span><select name="emailTemplateId" id="emailDesignTemplate">'+emailTemplatesCache.map(t=>'<option value="'+escapeHtml(t.id)+'" '+(Number(t.is_default)===1?'selected':'')+'>'+escapeHtml(t.name)+(Number(t.is_default)===1?' · default':'')+'</option>').join('')+'</select></div>'+
+ '<div class="compose-toolbar"><span>MESSAGE</span><select id="messageTemplate"><option value="">Quick template…</option><option value="intro">Freight introduction</option><option value="followup">Business follow-up</option><option value="quote">Quote follow-up</option></select><span>DESIGN</span><select name="emailTemplateId" id="emailDesignTemplate">'+emailTemplatesCache.map(t=>'<option value="'+escapeHtml(t.id)+'" '+(Number(t.is_default)===1?'selected':'')+'>'+escapeHtml(t.name)+(Number(t.is_default)===1?' · default':'')+'</option>').join('')+(currentUser&&currentUser.role==='admin'?'<option value="__create_new_template__">＋ Create new template…</option>':'')+'</select></div>'+
  '<div class="field compose-body"><textarea name="message" required maxlength="12000" placeholder="Write a clear, relevant message..." spellcheck="true"></textarea></div>'+
  '<details class="compose-more"><summary>More options <small>CTA · document link · open tracking</small></summary><div class="compose-more-grid"><div class="field"><label>CTA label<input name="ctaLabel" maxlength="80" placeholder="View our services"></label></div><div class="field"><label>CTA URL<input name="ctaUrl" placeholder="https://airvoxlogistics.co.in"></label></div><div class="field full"><label>Document / catalogue link<input name="attachmentUrl" placeholder="https://..."></label></div><label class="consent full"><input type="checkbox" name="trackOpens"><span>Enable optional open tracking. Image loads can be inaccurate.</span></label></div></details>'+
  '<div class="compose-attach"><div class="inline-note">✈ &nbsp; <b>AIRVOX company profile:</b> '+(profile?'automatically attached · '+sizeLabel(automaticProfileSize):'not uploaded yet · an administrator must add it in Email Settings before campaigns can send')+'</div><label class="attach-picker" for="attachmentPicker">📎 &nbsp; Attach files</label><input id="attachmentPicker" type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt" multiple hidden><span id="attachmentHint">0 / 4 optional files</span><div id="attachmentList" class="attachment-list"></div><small>PDF, images, Word, Excel, CSV or TXT · max 10 MB each · total allowance is provider-aware and includes the permanent profile</small></div>'+
@@ -326,7 +328,19 @@ async function showOutreach(){
  form.elements.recipients.addEventListener('input',updateRecipients);
  form.elements.message.addEventListener('input',updatePreview);
  form.elements.subject.addEventListener('input',updatePreview);
- form.elements.emailTemplateId.addEventListener('change',function(){saveDraft(form);updatePreview();});
+ lastSelectedEmailTemplateId=form.elements.emailTemplateId.value;
+ form.elements.emailTemplateId.addEventListener('change',async function(){
+  if(this.value==='__create_new_template__'){
+   this.value=lastSelectedEmailTemplateId||((emailTemplatesCache.find(t=>Number(t.is_default)===1)||emailTemplatesCache[0]||{}).id||'');
+   saveDraft(form);
+   returnToOutreachAfterTemplateSave=true;
+   await navigate('templates');
+   openEmailTemplateEditor({id:'',name:'My custom design',html:emailTemplateStarter(),is_default:0},false);
+   return;
+  }
+  lastSelectedEmailTemplateId=this.value;
+  saveDraft(form);updatePreview();
+ });
  $('#attachmentList').addEventListener('click',e=>{
   const b=e.target.closest('[data-remove-file]');if(!b)return;
   selectedAttachments.splice(Number(b.dataset.removeFile),1);renderAttachments();
@@ -510,7 +524,10 @@ function openEmailTemplateEditor(template,duplicate) {
   '<form id="emailTemplateEditor" class="template-editor-form"><div class="panel"><div class="form-grid"><div class="field"><label>Template name<input name="name" maxlength="60" required value="'+escapeHtml(initialName)+'"></label></div><label class="consent template-default-check"><input type="checkbox" name="isDefault" '+(Number(template.is_default)===1?'checked':'')+'><span>Make this my default design for new campaigns</span></label></div></div>'+
   '<div class="template-editor-layout"><section class="panel template-code-panel"><div class="panel-head"><h3>HTML source</h3><span class="muted">MAX 50 KB</span></div><textarea name="html" id="emailTemplateSource" class="template-code" spellcheck="false" required>'+escapeHtml(template.html||emailTemplateStarter())+'</textarea><div class="template-editor-foot"><span>Use table layouts and inline CSS for best Gmail compatibility.</span><button class="btn btn-primary" type="submit">Save template ↗</button></div></section>'+
   '<aside class="panel template-preview-panel"><div class="panel-head"><h3>Live preview</h3><span class="status completed">SANDBOXED</span></div><iframe id="emailTemplatePreview" class="template-preview-frame" sandbox="" title="Email template preview"></iframe><p class="mail-note">Preview uses sample message text. Images may load from their hosted URL.</p></aside></div></form>';
- $('#backToTemplates').addEventListener('click',showEmailTemplates);
+ $('#backToTemplates').addEventListener('click',function(){
+  if(returnToOutreachAfterTemplateSave){returnToOutreachAfterTemplateSave=false;navigate('outreach');}
+  else showEmailTemplates();
+ });
  const form=$('#emailTemplateEditor'),source=$('#emailTemplateSource'),frame=$('#emailTemplatePreview');
  function refreshPreview(){frame.srcdoc=emailTemplatePreviewHtml(source.value,'Move Your Business Globally.','Hello,\\n\\nWe help businesses move cargo by air, ocean and land, with customs clearance support.');}
  source.addEventListener('input',refreshPreview);
@@ -521,9 +538,18 @@ function openEmailTemplateEditor(template,duplicate) {
   button.disabled=true;button.textContent='Saving design...';
   try{
    const path=editingId?'/email-templates/'+encodeURIComponent(editingId):'/email-templates';
-   await api(path,{method:editingId?'PUT':'POST',body:JSON.stringify(payload)});
+   const saved=await api(path,{method:editingId?'PUT':'POST',body:JSON.stringify(payload)});
    toast('Email template saved. You can select it in Email Outreach.');
-   await showEmailTemplates();
+   if(returnToOutreachAfterTemplateSave){
+    returnToOutreachAfterTemplateSave=false;
+    await navigate('outreach');
+    const outreachForm=$('#campaignForm');
+    if(outreachForm&&saved.template&&saved.template.id){
+     outreachForm.elements.emailTemplateId.value=saved.template.id;
+     lastSelectedEmailTemplateId=saved.template.id;
+     saveDraft(outreachForm);updatePreview();
+    }
+   }else await showEmailTemplates();
   }catch(error){toast(error.message);button.disabled=false;button.textContent='Save template ↗';}
  });
 }
