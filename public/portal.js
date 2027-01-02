@@ -415,7 +415,8 @@ async function saveCurrentMessage(form){
 }
 
 async function showOutreach(){
- const brandData=await api('/brand-assets'),profile=brandData.profile||null;
+ const [brandData,senderData]=await Promise.all([api('/brand-assets'),api('/sender-profiles')]);
+ const profile=brandData.profile||null,senderProfiles=senderData.profiles||[];
  const templateData=await api('/email-templates');
  emailTemplatesCache=templateData.templates||[];
  const messageData=await api('/saved-messages');
@@ -428,6 +429,7 @@ async function showOutreach(){
  '<div class="compose-layout"><section class="compose-card"><form id="campaignForm">'+
  '<div class="compose-head"><span>✉ &nbsp; New message</span><small>ONE-TO-ONE DELIVERY</small></div>'+
  '<div class="compose-fields"><div class="compose-row"><label>Campaign</label><input name="name" required maxlength="100" placeholder="e.g. Export freight introduction"></div>'+
+ '<div class="compose-row"><label>Send from</label><select name="senderProfileId" required>'+senderProfiles.map(p=>'<option value="'+escapeHtml(p.id)+'" '+(Number(p.is_default)===1?'selected':'')+'>'+escapeHtml((p.provider==='zoho'?'Zoho':'Gmail')+' · '+p.sender_address+(Number(p.is_default)===1?' · default':''))+'</option>').join('')+'</select><small>Choose the saved mailbox for this campaign. The selection stays attached to the campaign.</small></div>'+
  '<div class="compose-row"><label>To</label><input name="recipients" required placeholder="Add email addresses, separated by commas"><small id="recipientCount">0 / 100</small></div>'+
  '<div class="compose-row"><label>Subject</label><input name="subject" required maxlength="180" placeholder="A logistics enquiry from Airvox Logistics"></div></div>'+
  '<div class="compose-toolbar compose-message-toolbar"><span>MESSAGE</span><select id="messageTemplate"><option value="">Quick text…</option><option value="intro">Freight introduction</option><option value="followup">Business follow-up</option><option value="quote">Quote follow-up</option></select><select name="savedMessageId" id="savedMessageSelect"><option value="">Saved messages…</option>'+savedMessagesCache.map(m=>'<option value="'+escapeHtml(m.id)+'">'+escapeHtml(m.name)+'</option>').join('')+'<option value="__new_message__">＋ New message</option></select><button class="btn btn-light btn-small" id="saveMessageButton" type="button">Save message</button><button class="btn btn-light btn-small" id="deleteSavedMessage" type="button" disabled>Delete</button><span>DESIGN</span><select name="emailTemplateId" id="emailDesignTemplate">'+emailTemplatesCache.map(t=>'<option value="'+escapeHtml(t.id)+'" '+(Number(t.is_default)===1?'selected':'')+'>'+escapeHtml(t.name)+(Number(t.is_default)===1?' · default':'')+'</option>').join('')+(currentUser&&currentUser.role==='admin'?'<option value="__create_new_template__">＋ Create new template…</option>':'')+'</select></div>'+
@@ -561,7 +563,7 @@ async function submitCampaign(event){
  try{
   const data=new FormData();
   data.set('name',form.elements.name.value.trim());data.set('subject',form.elements.subject.value.trim());data.set('message',form.elements.message.value.trim());
-  data.set('recipients',JSON.stringify(emails));data.set('ctaLabel',form.elements.ctaLabel.value.trim());data.set('ctaUrl',form.elements.ctaUrl.value.trim());
+  data.set('recipients',JSON.stringify(emails));data.set('senderProfileId',form.elements.senderProfileId.value);data.set('ctaLabel',form.elements.ctaLabel.value.trim());data.set('ctaUrl',form.elements.ctaUrl.value.trim());
   data.set('attachmentUrl',form.elements.attachmentUrl.value.trim());data.set('templateId',form.elements.emailTemplateId.value);data.set('consentConfirmed',form.elements.consentConfirmed.checked?'true':'false');data.set('trackOpens',form.elements.trackOpens.checked?'true':'false');
   selectedAttachments.forEach(file=>data.append('attachments',file,file.name));
   const response=await fetch('/api/campaigns',{method:'POST',credentials:'same-origin',body:data});
@@ -737,79 +739,109 @@ function openEmailTemplateEditor(template,duplicate) {
 }
 
 async function showSettings() {
-  const data = await api('/settings');
-  const brandData = await api('/brand-assets');
+  const [senderData,brandData] = await Promise.all([api('/sender-profiles'),api('/brand-assets')]);
+  const profiles = senderData.profiles || [];
+  window.__airvoxSenderProfiles=profiles;
   const profile = brandData.profile || null;
   automaticProfileSize = 0;
   attachmentBudgetBytes = Number(brandData.attachmentBudgetBytes || 17 * 1024 * 1024);
-  const s = data.settings || {};
-  const provider = s.provider === 'zoho' ? 'zoho' : 'gmail';
-  const smtpHost = s.smtp_host || (provider === 'zoho' ? 'smtp.zoho.com' : 'smtp.gmail.com');
-  const providerName = provider === 'zoho' ? 'Zoho Mail' : 'Google / Gmail';
-  const providerHint = provider === 'zoho'
-    ? '<b>Zoho SMTP:</b> Port <b>465 · SSL</b>. Use your full Zoho mailbox address and its own password. Free/personal accounts commonly use <b>smtp.zoho.com</b>; paid domain mailboxes commonly use <b>smtppro.zoho.com</b>. The exact host depends on your Zoho data centre, so verify it in Zoho Mail → Server Configurations. If 2-Step Verification is on, use a Zoho app-specific password.'
-    : '<b>Google SMTP (not Google OAuth):</b> Host <b>smtp.gmail.com</b>, port <b>465 · SSL</b>. Sender email must be the same full Google account that created the 16-character App Password. Enable 2-Step Verification and use that App Password, not the normal Google password. Some managed or Advanced Protection accounts cannot use App Passwords.';
+  const isAdmin = currentUser && currentUser.role === 'admin';
+  const profileCards = profiles.length ? profiles.map(function(p){
+    const providerName = p.provider === 'zoho' ? 'Zoho Mail' : 'Google / Gmail';
+    return '<article class="sender-profile-card"><div class="sender-profile-main"><span class="sender-provider-mark '+(p.provider==='zoho'?'zoho':'gmail')+'">'+(p.provider==='zoho'?'Z':'G')+'</span><div><b>'+escapeHtml(providerName)+'</b><small>'+escapeHtml(p.sender_address)+'</small><small>'+escapeHtml(p.smtp_host)+' · '+Number(p.smtp_port||465)+' SSL</small></div><span class="sender-profile-status">'+(Number(p.is_default)===1?'DEFAULT':'SAVED')+'</span></div>' +
+      (isAdmin?'<div class="sender-profile-actions"><button class="btn btn-light btn-small" data-sender-profile-action="edit" data-id="'+escapeHtml(p.id)+'">Edit</button><button class="btn btn-light btn-small" data-sender-profile-action="test" data-id="'+escapeHtml(p.id)+'">Test SMTP</button>'+(Number(p.is_default)!==1?'<button class="btn btn-light btn-small" data-sender-profile-action="default" data-id="'+escapeHtml(p.id)+'">Make default</button>':'')+'</div>':'')+
+      '</article>';
+  }).join('') : '<div class="empty">No sender profiles saved yet. Add Gmail or Zoho Mail below.</div>';
+  const initialProvider = profiles.some(p=>p.provider==='gmail') && !profiles.some(p=>p.provider==='zoho') ? 'zoho' : 'gmail';
+  const initialHost = initialProvider==='zoho'?'smtp.zoho.com':'smtp.gmail.com';
   $('#pageContent').innerHTML =
-    '<div class="welcome"><div><div class="kicker">MAIL CONFIGURATION</div><h2>Email settings</h2><p>Connect the mailbox Airvox Logistics uses for individual business outreach messages.</p></div>' + (s.configured ? '<span class="status completed">SENDER SAVED</span>' : '<span class="status new">NOT CONFIGURED</span>') + '</div>' +
-    '<div class="columns"><div class="panel mail-settings-panel"><div class="panel-head"><h3>Outgoing mail provider</h3><span class="muted">SMTP · ENCRYPTED</span></div>' +
-      '<form id="settingsForm"><div class="form-grid">' +
-        '<div class="field"><label>Mail provider<select name="provider"><option value="gmail"' + (provider === 'gmail' ? ' selected' : '') + '>Google / Gmail</option><option value="zoho"' + (provider === 'zoho' ? ' selected' : '') + '>Zoho Mail</option></select></label></div>' +
-        '<div class="field"><label>SMTP server<input id="smtpHost" name="smtpHost" type="text" list="zohoSmtpHosts" required maxlength="80" value="' + escapeHtml(smtpHost) + '" placeholder="smtppro.zoho.com"></label><datalist id="zohoSmtpHosts"><option value="smtppro.zoho.com"><option value="smtp.zoho.com"><option value="smtppro.zoho.in"><option value="smtp.zoho.in"><option value="smtppro.zoho.eu"><option value="smtp.zoho.eu"></datalist></div>' +
-        '<div class="field full"><label>Sender display name<input name="senderName" required maxlength="100" value="' + escapeHtml(s.sender_name || 'Airvox Logistics') + '"></label></div>' +
-        '<div class="field full"><label>Sender email address<input name="senderAddress" type="email" required maxlength="254" autocomplete="email" value="' + escapeHtml(s.sender_address || '') + '" placeholder="info@airvoxlogistics.co.in"></label></div>' +
-        '<div class="field full"><label><span data-password-label>' + (provider === 'zoho' ? 'Zoho App Password' : 'Google App Password') + '</span><input name="appPassword" type="password" maxlength="256" autocomplete="new-password" placeholder="' + (s.configured ? 'Leave blank to keep the saved password' : 'Paste your provider app password') + '"></label></div>' +
-      '</div>' +
-      '<div class="mail-note provider-hint" id="providerHint">' + providerHint + '</div>' +
-      '<div class="mail-facts"><span><b>465</b><small>SMTP PORT</small></span><span><b>SSL</b><small>ENCRYPTION</small></span><span><b>AES-GCM</b><small>CREDENTIAL STORAGE</small></span></div>' +
-      '<div class="form-actions"><button class="btn btn-primary" type="submit">Save sender settings <span>↗</span></button><button class="btn btn-light" type="button" id="testMail">Save &amp; test connection</button></div>' +
-      '</form></div>' +
-    '<div class="panel"><div class="panel-head"><h3>Connection overview</h3><span class="muted">SENDER STATUS</span></div>' +
-      '<div class="settings-provider-card"><span class="provider-orb">' + (provider === 'zoho' ? 'Z' : 'G') + '</span><div><b>' + providerName + '</b><small>' + (s.configured ? 'Sender configuration saved' : 'Waiting for configuration') + '</small></div></div>' +
-      '<div class="settings-line"><span>Provider</span><b>' + providerName + '</b></div>' +
-      '<div class="settings-line"><span>SMTP host</span><b>' + escapeHtml(smtpHost) + '</b></div>' +
-      '<div class="settings-line"><span>Connection</span><b>465 · SSL</b></div>' +
-      '<div class="settings-line"><span>Sender mailbox</span><b>' + escapeHtml(s.sender_address || 'Not configured') + '</b></div>' +
-      '<div class="settings-line"><span>Credential storage</span><b>Encrypted in D1</b></div>' +
-      '<div class="settings-line"><span>Last update</span><b>' + escapeHtml(s.updated_at ? new Date(s.updated_at).toLocaleString() : 'Not configured') + '</b></div>' +
-      '<div class="inline-note">The connection test checks SMTP authentication only. It does not send an email. Actual sends occur only after you queue a campaign.</div>' +
-    '</div></div>';
-  $('#pageContent').insertAdjacentHTML('beforeend',
-    '<section class="panel brand-assets-panel"><div class="panel-head"><h3>Automatic company profile PDF</h3><span class="muted">LINKED IN EVERY EMAIL</span></div>' +
-    '<div class="settings-line"><span>Profile status</span><b>' + (profile ? 'READY · AUTO-LINK ON' : 'NOT UPLOADED') + '</b></div>' +
-    (profile ? '<div class="settings-line"><span>Stored file</span><b>Airvox-Logistics-Company-Profile.pdf · ' + sizeLabel(profile.size_bytes) + '</b></div><div class="settings-line"><span>Uploaded</span><b>' + escapeHtml(new Date(profile.created_at).toLocaleString()) + '</b></div>' : '<div class="inline-note">Upload the company profile once. It will be linked automatically in every individual recipient email.</div>') +
-    '<form id="brandAssetForm"><div class="form-grid"><div class="field full"><label>Company profile PDF<input name="profile" type="file" accept=".pdf,application/pdf" required></label></div></div>' +
-    '<div class="form-actions"><button class="btn btn-primary" type="submit">' + (profile ? 'Replace company profile' : 'Upload company profile') + ' ↗</button>' + (profile ? '<button class="btn btn-light" type="button" id="removeBrandProfile">Remove profile</button>' : '') + '</div>' +
-    '<div class="inline-note">PDF only · max 12 MB. Stored in D1 and shared through an HTTPS link in campaign emails. Optional attachments remain provider-limited.</div></form></section>');
-  const form = $('#settingsForm');
-  form.addEventListener('submit', saveSettings);
-  form.elements.provider.addEventListener('change', syncMailProviderUI);
-  $('#testMail').addEventListener('click', testMail);
-  $('#brandAssetForm').addEventListener('submit', saveBrandProfile);
-  const removeProfile = $('#removeBrandProfile');
-  if (removeProfile) removeProfile.addEventListener('click', removeBrandProfile);
-  syncMailProviderUI();
-}
-function syncMailProviderUI() {
-  const form = $('#settingsForm');
-  if (!form) return;
-  const zoho = form.elements.provider.value === 'zoho';
-  const host = form.elements.smtpHost;
-  const hint = $('#providerHint');
-  if (zoho) {
-    if (host.value === 'smtp.gmail.com') host.value = 'smtp.zoho.com';
-    host.readOnly = false;
-    host.placeholder = 'smtp.zoho.com';
-    hint.innerHTML = '<b>Zoho SMTP:</b> Port <b>465 · SSL</b>. Use the full Zoho mailbox address and its own password. Free/personal accounts commonly use <b>smtp.zoho.com</b>; paid domain mailboxes commonly use <b>smtppro.zoho.com</b>. Confirm the exact host and data centre in Zoho Mail → Server Configurations. If 2-Step Verification is enabled, use a Zoho app-specific password.';
-    form.querySelector('[data-password-label]').textContent = 'Zoho App Password';
-    form.elements.appPassword.placeholder = 'Paste your Zoho app-specific password';
-  } else {
-    host.value = 'smtp.gmail.com';
-    host.readOnly = true;
-    host.placeholder = 'smtp.gmail.com';
-    hint.innerHTML = '<b>Google SMTP (not Google OAuth):</b> Host <b>smtp.gmail.com</b>, port <b>465 · SSL</b>. Sender email must be the same full Google account that created the 16-character App Password. Enable 2-Step Verification and use that App Password, not the normal Google password. Some managed or Advanced Protection accounts cannot use App Passwords.';
-    form.querySelector('[data-password-label]').textContent = 'Google App Password';
-    form.elements.appPassword.placeholder = 'Paste your Google App Password';
+    '<div class="welcome"><div><div class="kicker">MAIL CONFIGURATION</div><h2>Email settings</h2><p>Save Gmail and Zoho independently, test each connection, and choose a sender for every campaign.</p></div><span class="status completed">'+profiles.length+' SAVED SENDER'+(profiles.length===1?'':'S')+'</span></div>'+
+    '<section class="panel sender-profiles-panel"><div class="panel-head"><div><h3>Saved sender profiles</h3><p class="muted">Each mailbox keeps its own encrypted credentials.</p></div><span class="muted">SMTP · AES-GCM</span></div>'+
+      '<div class="sender-profile-list" id="senderProfileList">'+profileCards+'</div></section>'+
+    (isAdmin?'<section class="panel sender-editor-panel"><div class="panel-head"><div><h3 id="senderFormTitle">Add another sender</h3><p class="muted">Saving one provider will not overwrite the other.</p></div></div>'+
+      '<form id="senderProfileForm"><input type="hidden" name="profileId" value=""><div class="form-grid">'+
+      '<div class="field"><label>Mail provider<select name="provider"><option value="'+initialProvider+'">'+(initialProvider==='zoho'?'Zoho Mail':'Google / Gmail')+'</option><option value="'+(initialProvider==='zoho'?'gmail':'zoho')+'">'+(initialProvider==='zoho'?'Google / Gmail':'Zoho Mail')+'</option></select></label></div>'+
+      '<div class="field"><label>SMTP server<input name="smtpHost" type="text" list="senderSmtpHosts" required maxlength="80" value="'+initialHost+'" placeholder="smtp.zoho.com"></label><datalist id="senderSmtpHosts"><option value="smtp.zoho.com"><option value="smtppro.zoho.com"><option value="smtp.zoho.in"><option value="smtppro.zoho.in"><option value="smtp.zoho.eu"><option value="smtppro.zoho.eu"></datalist></div>'+
+      '<div class="field full"><label>Sender display name<input name="senderName" required maxlength="100" value="Airvox Logistics"></label></div>'+
+      '<div class="field full"><label>Sender email address<input name="senderAddress" type="email" required maxlength="254" autocomplete="email" placeholder="your-full-mailbox@example.com"></label></div>'+
+      '<div class="field full"><label><span data-sender-password-label>Zoho App Password</span><input name="appPassword" type="password" maxlength="256" autocomplete="new-password" required placeholder="Paste this mailbox app-specific password"></label></div>'+
+      '<label class="consent full"><input type="checkbox" name="makeDefault" '+(profiles.length?'':'checked')+'><span>Use this as the default sender for new campaigns.</span></label>'+
+      '</div><div class="mail-note" id="senderProviderHint"></div>'+
+      '<div class="form-actions"><button class="btn btn-primary" type="submit" id="saveSenderProfileButton">Save sender profile ↗</button><button class="btn btn-light" type="button" id="clearSenderProfileForm">Clear form</button></div>'+
+      '<div class="inline-note">App passwords are encrypted before storage. They are never displayed again after saving. Use only mailboxes you control and recipients who have agreed to receive your business communication.</div></form></section>':'')+
+    '<section class="panel brand-assets-panel"><div class="panel-head"><h3>Automatic company profile PDF</h3><span class="muted">LINKED IN EVERY EMAIL</span></div>'+
+      '<div class="settings-line"><span>Profile status</span><b>'+(profile?'READY · AUTO-LINK ON':'NOT UPLOADED')+'</b></div>'+
+      (profile?'<div class="settings-line"><span>Stored file</span><b>Airvox-Logistics-Company-Profile.pdf · '+sizeLabel(profile.size_bytes)+'</b></div><div class="settings-line"><span>Uploaded</span><b>'+escapeHtml(new Date(profile.created_at).toLocaleString())+'</b></div>':'<div class="inline-note">Upload the company profile once. It will be linked automatically in every individual recipient email.</div>')+
+      (isAdmin?'<form id="brandAssetForm"><div class="form-grid"><div class="field full"><label>Company profile PDF<input name="profile" type="file" accept=".pdf,application/pdf" required></label></div></div><div class="form-actions"><button class="btn btn-primary" type="submit">'+(profile?'Replace company profile':'Upload company profile')+' ↗</button>'+(profile?'<button class="btn btn-light" type="button" id="removeBrandProfile">Remove profile</button>':'')+'</div><div class="inline-note">PDF only · max 12 MB. Stored in D1 and shared through an HTTPS link in campaign emails. Optional attachments remain provider-limited.</div></form>':'')+
+    '</section>';
+  const form=$('#senderProfileForm');
+  if(form){
+    form.addEventListener('submit',saveSenderProfile);
+    form.elements.provider.addEventListener('change',syncSenderProfileUI);
+    $('#clearSenderProfileForm').addEventListener('click',()=>showSettings());
+    syncSenderProfileUI();
   }
+  const list=$('#senderProfileList');
+  if(list)list.addEventListener('click',handleSenderProfileAction);
+  const brandForm=$('#brandAssetForm');
+  if(brandForm)brandForm.addEventListener('submit',saveBrandProfile);
+  const removeProfile=$('#removeBrandProfile');
+  if(removeProfile)removeProfile.addEventListener('click',removeBrandProfile);
+}
+function syncSenderProfileUI() {
+  const form=$('#senderProfileForm');
+  if(!form)return;
+  const provider=form.elements.provider.value;
+  const host=form.elements.smtpHost;
+  const editing=!!form.elements.profileId.value;
+  if(provider==='zoho'){
+    if(!host.value||host.value==='smtp.gmail.com')host.value='smtp.zoho.com';
+    host.readOnly=false;host.placeholder='smtp.zoho.com';
+    $('#senderProviderHint').innerHTML='<b>Zoho Mail:</b> Use the full Zoho mailbox address and its own app-specific password. Port <b>465 · SSL</b>. Select the exact SMTP host for your Zoho data centre.';
+    form.querySelector('[data-sender-password-label]').textContent='Zoho App Password';
+    form.elements.appPassword.placeholder=editing?'Leave blank to keep the saved password':'Paste the Zoho app-specific password';
+  }else{
+    host.value='smtp.gmail.com';host.readOnly=true;host.placeholder='smtp.gmail.com';
+    $('#senderProviderHint').innerHTML='<b>Google / Gmail:</b> Use the same full Google account address that generated the 16-character App Password. 2-Step Verification is required. Port <b>465 · SSL</b>. This uses SMTP App Password, not OAuth.';
+    form.querySelector('[data-sender-password-label]').textContent='Google App Password';
+    form.elements.appPassword.placeholder=editing?'Leave blank to keep the saved password':'Paste the Google App Password';
+  }
+  form.elements.appPassword.required=!editing;
+}
+function editSenderProfile(profileId) {
+  const profiles=window.__airvoxSenderProfiles||[];
+  const profile=profiles.find(p=>p.id===profileId);
+  const form=$('#senderProfileForm');
+  if(!profile||!form)return;
+  form.elements.profileId.value=profile.id;
+  form.elements.provider.value=profile.provider;
+  form.elements.smtpHost.value=profile.smtp_host;
+  form.elements.senderName.value=profile.sender_name;
+  form.elements.senderAddress.value=profile.sender_address;
+  form.elements.appPassword.value='';
+  form.elements.makeDefault.checked=Number(profile.is_default)===1;
+  $('#senderFormTitle').textContent='Edit sender profile';
+  $('#saveSenderProfileButton').textContent='Update sender profile ↗';
+  syncSenderProfileUI();
+  form.scrollIntoView({behavior:'smooth',block:'center'});
+}
+async function handleSenderProfileAction(event){
+  const button=event.target.closest('[data-sender-profile-action]');
+  if(!button)return;
+  const action=button.dataset.senderProfileAction,id=button.dataset.id;
+  if(action==='edit'){editSenderProfile(id);return;}
+  button.disabled=true;
+  try{
+    if(action==='test'){
+      const result=await api('/sender-profiles/'+encodeURIComponent(id)+'/test',{method:'POST',body:'{}'});
+      toast(result.message||'SMTP authentication succeeded. No email was sent.');
+    }else if(action==='default'){
+      await api('/sender-profiles/'+encodeURIComponent(id)+'/default',{method:'POST',body:'{}'});
+      toast('Default sender updated.');
+      await showSettings();
+    }
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;}
 }
 async function saveBrandProfile(event) {
   event.preventDefault();
@@ -831,69 +863,28 @@ async function removeBrandProfile() {
   try{await api('/brand-assets',{method:'DELETE',body:'{}'});toast('Automatic profile link removed.');await showSettings();}
   catch(error){toast(error.message);}
 }
-async function saveSettings(event) {
+async function saveSenderProfile(event){
   event.preventDefault();
-  const form = event.currentTarget;
-  const values = new FormData(form);
-  const provider = form.elements.provider.value;
-  const payload = {
-    provider: provider,
-    senderName: values.get('senderName'),
-    senderAddress: values.get('senderAddress'),
-    smtpHost: provider === 'gmail' ? 'smtp.gmail.com' : form.elements.smtpHost.value.trim().toLowerCase(),
-    smtpPort: 465,
-    appPassword: values.get('appPassword')
+  const form=event.currentTarget,values=new FormData(form);
+  const payload={
+    id:String(values.get('profileId')||'').trim()||undefined,
+    provider:form.elements.provider.value,
+    senderName:String(values.get('senderName')||'').trim(),
+    senderAddress:String(values.get('senderAddress')||'').trim(),
+    smtpHost:form.elements.provider.value==='gmail'?'smtp.gmail.com':String(values.get('smtpHost')||'').trim().toLowerCase(),
+    smtpPort:465,
+    appPassword:String(values.get('appPassword')||''),
+    makeDefault:form.elements.makeDefault.checked
   };
-  const button = form.querySelector('button[type="submit"]');
-  button.disabled = true;
-  button.textContent = 'Saving securely...';
-  try {
-    await api('/settings', { method: 'PUT', body: JSON.stringify(payload) });
-    form.elements.appPassword.value = '';
-    toast((provider === 'zoho' ? 'Zoho Mail' : 'Gmail') + ' sender settings saved.');
+  const button=$('#saveSenderProfileButton');
+  button.disabled=true;button.textContent='Saving encrypted profile…';
+  try{
+    await api('/sender-profiles',{method:'POST',body:JSON.stringify(payload)});
+    toast('Sender profile saved independently. Other profiles were not overwritten.');
     await showSettings();
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    button.disabled = false;
-    button.innerHTML = 'Save sender settings <span>↗</span>';
-  }
+  }catch(error){toast(error.message);}
+  finally{button.disabled=false;button.textContent=form.elements.profileId.value?'Update sender profile ↗':'Save sender profile ↗';}
 }
-async function testMail() {
-  const button = $('#testMail');
-  const form = $('#settingsForm');
-  if (!form) return;
-  const values = new FormData(form);
-  const provider = form.elements.provider.value;
-  const payload = {
-    provider: provider,
-    senderName: values.get('senderName'),
-    senderAddress: values.get('senderAddress'),
-    smtpHost: provider === 'gmail' ? 'smtp.gmail.com' : form.elements.smtpHost.value.trim().toLowerCase(),
-    smtpPort: 465,
-    appPassword: values.get('appPassword')
-  };
-  let saved = false;
-  button.disabled = true;
-  button.textContent = 'Saving & testing...';
-  try {
-    await api('/settings', { method: 'PUT', body: JSON.stringify(payload) });
-    saved = true;
-    form.elements.appPassword.value = '';
-    button.textContent = 'Testing SMTP...';
-    const result = await api('/settings/test', { method: 'POST', body: '{}' });
-    toast(result.message || 'SMTP authentication succeeded. No email was sent.');
-  } catch (error) {
-    toast(error.message);
-  } finally {
-    if (saved) {
-      try { await showSettings(); } catch (_) { /* Keep the test result visible if refresh fails. */ }
-    }
-    button.disabled = false;
-    button.textContent = 'Save & test connection';
-  }
-}
-
 async function handleAction(action, id, status, value) {
   if (action === 'campaign-detail') {
     try { await showCampaignDetail(id); }
