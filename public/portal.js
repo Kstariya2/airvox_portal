@@ -747,8 +747,8 @@ async function showSettings() {
   const smtpHost = s.smtp_host || (provider === 'zoho' ? 'smtp.zoho.com' : 'smtp.gmail.com');
   const providerName = provider === 'zoho' ? 'Zoho Mail' : 'Google / Gmail';
   const providerHint = provider === 'zoho'
-    ? '<b>Zoho Mail:</b> Domain-based paid organisation accounts commonly use <b>smtppro.zoho.com</b>; personal or free-organisation accounts use <b>smtp.zoho.com</b>. Confirm the exact host in Zoho Mail Admin Console → Server Configurations. Use an application-specific password when your account requires one.'
-    : '<b>Google / Gmail:</b> Use a Google App Password. Do not enter your normal Google account password. App Passwords require Google 2-Step Verification.';
+    ? '<b>Zoho SMTP:</b> Port <b>465 · SSL</b>. Use your full Zoho mailbox address and its own password. Free/personal accounts commonly use <b>smtp.zoho.com</b>; paid domain mailboxes commonly use <b>smtppro.zoho.com</b>. The exact host depends on your Zoho data centre, so verify it in Zoho Mail → Server Configurations. If 2-Step Verification is on, use a Zoho app-specific password.'
+    : '<b>Google SMTP (not Google OAuth):</b> Host <b>smtp.gmail.com</b>, port <b>465 · SSL</b>. Sender email must be the same full Google account that created the 16-character App Password. Enable 2-Step Verification and use that App Password, not the normal Google password. Some managed or Advanced Protection accounts cannot use App Passwords.';
   $('#pageContent').innerHTML =
     '<div class="welcome"><div><div class="kicker">MAIL CONFIGURATION</div><h2>Email settings</h2><p>Connect the mailbox Airvox Logistics uses for individual business outreach messages.</p></div>' + (s.configured ? '<span class="status completed">SENDER SAVED</span>' : '<span class="status new">NOT CONFIGURED</span>') + '</div>' +
     '<div class="columns"><div class="panel mail-settings-panel"><div class="panel-head"><h3>Outgoing mail provider</h3><span class="muted">SMTP · ENCRYPTED</span></div>' +
@@ -799,14 +799,14 @@ function syncMailProviderUI() {
     if (host.value === 'smtp.gmail.com') host.value = 'smtp.zoho.com';
     host.readOnly = false;
     host.placeholder = 'smtp.zoho.com';
-    hint.innerHTML = '<b>Zoho Mail:</b> Domain-based paid organisation accounts commonly use <b>smtppro.zoho.com</b>; personal or free-organisation accounts use <b>smtp.zoho.com</b>. Use the exact server shown in Zoho Mail Admin Console → Server Configurations. Use an application-specific password when your account requires one.';
+    hint.innerHTML = '<b>Zoho SMTP:</b> Port <b>465 · SSL</b>. Use the full Zoho mailbox address and its own password. Free/personal accounts commonly use <b>smtp.zoho.com</b>; paid domain mailboxes commonly use <b>smtppro.zoho.com</b>. Confirm the exact host and data centre in Zoho Mail → Server Configurations. If 2-Step Verification is enabled, use a Zoho app-specific password.';
     form.querySelector('[data-password-label]').textContent = 'Zoho App Password';
     form.elements.appPassword.placeholder = 'Paste your Zoho app-specific password';
   } else {
     host.value = 'smtp.gmail.com';
     host.readOnly = true;
     host.placeholder = 'smtp.gmail.com';
-    hint.innerHTML = '<b>Google / Gmail:</b> Use a Google App Password. Do not enter your normal Google account password. App Passwords require Google 2-Step Verification.';
+    hint.innerHTML = '<b>Google SMTP (not Google OAuth):</b> Host <b>smtp.gmail.com</b>, port <b>465 · SSL</b>. Sender email must be the same full Google account that created the 16-character App Password. Enable 2-Step Verification and use that App Password, not the normal Google password. Some managed or Advanced Protection accounts cannot use App Passwords.';
     form.querySelector('[data-password-label]').textContent = 'Google App Password';
     form.elements.appPassword.placeholder = 'Paste your Google App Password';
   }
