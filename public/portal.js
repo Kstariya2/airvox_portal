@@ -761,7 +761,7 @@ async function showSettings() {
       '</div>' +
       '<div class="mail-note provider-hint" id="providerHint">' + providerHint + '</div>' +
       '<div class="mail-facts"><span><b>465</b><small>SMTP PORT</small></span><span><b>SSL</b><small>ENCRYPTION</small></span><span><b>AES-GCM</b><small>CREDENTIAL STORAGE</small></span></div>' +
-      '<div class="form-actions"><button class="btn btn-primary" type="submit">Save sender settings <span>↗</span></button><button class="btn btn-light" type="button" id="testMail">Test connection</button></div>' +
+      '<div class="form-actions"><button class="btn btn-primary" type="submit">Save sender settings <span>↗</span></button><button class="btn btn-light" type="button" id="testMail">Save &amp; test connection</button></div>' +
       '</form></div>' +
     '<div class="panel"><div class="panel-head"><h3>Connection overview</h3><span class="muted">SENDER STATUS</span></div>' +
       '<div class="settings-provider-card"><span class="provider-orb">' + (provider === 'zoho' ? 'Z' : 'G') + '</span><div><b>' + providerName + '</b><small>' + (s.configured ? 'Sender configuration saved' : 'Waiting for configuration') + '</small></div></div>' +
@@ -861,16 +861,36 @@ async function saveSettings(event) {
 }
 async function testMail() {
   const button = $('#testMail');
+  const form = $('#settingsForm');
+  if (!form) return;
+  const values = new FormData(form);
+  const provider = form.elements.provider.value;
+  const payload = {
+    provider: provider,
+    senderName: values.get('senderName'),
+    senderAddress: values.get('senderAddress'),
+    smtpHost: provider === 'gmail' ? 'smtp.gmail.com' : form.elements.smtpHost.value.trim().toLowerCase(),
+    smtpPort: 465,
+    appPassword: values.get('appPassword')
+  };
+  let saved = false;
   button.disabled = true;
-  button.textContent = 'Testing...';
+  button.textContent = 'Saving & testing...';
   try {
+    await api('/settings', { method: 'PUT', body: JSON.stringify(payload) });
+    saved = true;
+    form.elements.appPassword.value = '';
+    button.textContent = 'Testing SMTP...';
     const result = await api('/settings/test', { method: 'POST', body: '{}' });
-    toast(result.message || 'SMTP authentication succeeded.');
+    toast(result.message || 'SMTP authentication succeeded. No email was sent.');
   } catch (error) {
     toast(error.message);
   } finally {
-    button.textContent = 'Test connection';
+    if (saved) {
+      try { await showSettings(); } catch (_) { /* Keep the test result visible if refresh fails. */ }
+    }
     button.disabled = false;
+    button.textContent = 'Save & test connection';
   }
 }
 
