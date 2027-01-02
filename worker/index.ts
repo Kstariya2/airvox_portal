@@ -791,7 +791,7 @@ async function api(request: Request, env: Env): Promise<Response> {
       return fail(error instanceof Error ? error.message : 'Could not save sender profile.', 400);
     }
   }
-  const senderProfileTestMatch = path.match(/^\\/sender-profiles\\/([^/]+)\\/test$/);
+  const senderProfileTestMatch = path.match(/^\/sender-profiles\/([^/]+)\/test$/);
   if (senderProfileTestMatch && method === 'POST') {
     if (user.role !== 'admin') return fail('Only administrators can test sender profiles.', 403);
     const profile = await senderProfileRow(env, decodeURIComponent(senderProfileTestMatch[1]));
@@ -803,7 +803,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     }
     return json({ success: true, message: 'SMTP authentication succeeded for ' + profile.sender_address + '. No email was sent.' });
   }
-  const senderProfileDefaultMatch = path.match(/^\\/sender-profiles\\/([^/]+)\\/default$/);
+  const senderProfileDefaultMatch = path.match(/^\/sender-profiles\/([^/]+)\/default$/);
   if (senderProfileDefaultMatch && method === 'POST') {
     if (user.role !== 'admin') return fail('Only administrators can change the default sender.', 403);
     const profileId = decodeURIComponent(senderProfileDefaultMatch[1]);
