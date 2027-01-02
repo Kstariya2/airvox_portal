@@ -532,6 +532,22 @@ async function testSmtp(config: MailConfig, password: string) {
   try { await smtpCommand(conn, 'NOOP', [250]); }
   finally { await smtpClose(conn); }
 }
+
+function smtpErrorGuidance(error: unknown, config?: MailConfig): string {
+  const message = error instanceof Error ? error.message : 'SMTP authentication failed.';
+  if (!/\bSMTP 535\b/i.test(message)) return message;
+
+  if (config?.provider === 'zoho') {
+    return 'Zoho rejected the SMTP login (535) for ' + config.sender_address +
+      '. The server was reached, but the mailbox credentials were rejected. Use the full Zoho mailbox address (or a verified alias), the password generated for that same Zoho mailbox, and the exact server shown in Zoho Mail > Server Configurations (' +
+      config.smtp_host + '). If 2-Step Verification is enabled, use a Zoho app-specific password, not your Google or normal account password.';
+  }
+  if (config?.provider === 'gmail') {
+    return 'Google rejected the SMTP login (535) for ' + config.sender_address +
+      '. Use the full Google account address that generated the 16-character Google App Password. App Passwords require 2-Step Verification; a normal Google password will not work. Some managed, Advanced Protection, or security-key-only accounts cannot use App Passwords.';
+  }
+  return message;
+}
 async function sendOne(env:Env,campaign:any,recipient:string,config:MailConfig,recipientId:string){
  const attachments=await loadCampaignFiles(env,campaign.id);
  const profile=await env.DB.prepare("SELECT id FROM brand_assets WHERE asset_type='company_profile_pdf' ORDER BY created_at DESC LIMIT 1").first<any>();
@@ -1061,7 +1077,7 @@ async function api(request: Request, env: Env): Promise<Response> {
     const s = await settingsRow(env);
     if (!s) return fail('Save your sender settings first.', 409);
     try { await testSmtp(s, await decryptCredential(s.encrypted_password, s.password_iv, env)); }
-    catch (e) { return fail(e instanceof Error ? e.message : 'SMTP test failed.', 502); }
+    catch (e) { return fail(smtpErrorGuidance(e, s), 502); }
     return json({ success: true, message: 'SMTP authentication succeeded. No email was sent.' });
   }
 
@@ -1158,7 +1174,7 @@ async function consumeQueue(batch: MessageBatch<{ campaignId: string }>, env: En
       const markedSent = await env.DB.prepare("UPDATE recipients SET status='sent',sent_at=?,error_message=NULL WHERE id=? AND status='sending'").bind(now(), next.id).run();
       if (Number(markedSent.meta?.changes || 0) > 0) await env.DB.prepare('UPDATE campaigns SET sent_count=sent_count+1 WHERE id=?').bind(campaignId).run();
     } catch (error) {
-      const messageText = error instanceof Error ? error.message.slice(0, 240) : 'Email delivery failed.';
+      const messageText = smtpErrorGuidance(error, mail || undefined).slice(0, 240);
       const markedFailed = await env.DB.prepare("UPDATE recipients SET status='failed',error_message=? WHERE id=? AND status='sending'").bind(messageText, next.id).run();
       if (Number(markedFailed.meta?.changes || 0) > 0) await env.DB.prepare('UPDATE campaigns SET failed_count=failed_count+1 WHERE id=?').bind(campaignId).run();
     }
