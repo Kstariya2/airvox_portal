@@ -1150,8 +1150,7 @@ async function api(request: Request, env: Env): Promise<Response> {
   if (path === '/settings' && method === 'PUT') {
     try {
       const input = await body<{ id?:string; provider?:string; senderName?:string; senderAddress?:string; smtpHost?:string; smtpPort?:number; appPassword?:string }>(request);
-      const current = await settingsRow(env);
-      const profileId = await saveSenderProfile(env,{...input,id:input.id || (current as any)?.id,makeDefault:true});
+      const profileId = await saveSenderProfile(env,{...input,makeDefault:true});
       return json({ success:true,profileId });
     } catch (error) {
       return fail(error instanceof Error?error.message:'Could not save sender settings.',400);
