@@ -638,3 +638,25 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .main { display: flex !important; width: 100% !important; min-width: 0 !important; }
   .topbar, .content, .app-footer { width: 100% !important; max-width: 100% !important; }
 }
+
+
+/* Multiple SMTP sender profiles */
+.sender-profiles-panel,.sender-editor-panel{margin-top:18px}
+.sender-profile-list{display:grid;gap:12px}
+.sender-profile-card{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px;border:1px solid var(--line,#dce4ee);border-radius:14px;background:var(--panel-soft,#f8fafc)}
+.sender-profile-main{display:flex;align-items:center;gap:13px;min-width:0;flex:1}
+.sender-profile-main>div{display:grid;gap:4px;min-width:0}
+.sender-profile-main>div b{color:var(--ink,#10233e);font-size:14px}
+.sender-profile-main>div small{color:var(--muted,#748197);font-size:12px;overflow-wrap:anywhere}
+.sender-provider-mark{width:38px;height:38px;display:grid;place-items:center;flex:0 0 38px;border-radius:12px;font-weight:800;font-size:16px;background:#e9f0fb;color:#183b69}
+.sender-provider-mark.zoho{background:#fff0e9;color:#e75d2a}
+.sender-profile-status{font-size:10px;font-weight:800;letter-spacing:.08em;color:#53647a;white-space:nowrap}
+.sender-profile-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+.sender-editor-panel .form-grid{margin-top:8px}
+#senderProfileForm .consent{margin-top:4px}
+#senderProfileForm .mail-note{margin:14px 0}
+@media(max-width:720px){
+ .sender-profile-card{align-items:flex-start;flex-direction:column}
+ .sender-profile-actions{width:100%;justify-content:flex-start}
+ .sender-profile-actions .btn{flex:1}
+}
