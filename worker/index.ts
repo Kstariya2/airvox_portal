@@ -609,9 +609,62 @@ function normalizeSenderDisplayName(value: string | null | undefined) {
   const clean = String(value || '').replace(/[\r\n]/g, ' ').trim().slice(0, 100);
   return !clean || /^airvox\s+logistics$/i.test(clean) ? 'Airvox Logistics' : clean;
 }
-async function settingsRow(env: Env) {
-  const row = await env.DB.prepare('SELECT * FROM email_settings WHERE id=1').first<MailConfig>();
-  return row ? { ...row, sender_name: normalizeSenderDisplayName(row.sender_name) } : null;
+async function senderProfileRow(env: Env, profileId?: string): Promise<(MailConfig & { id: string; is_default?: number }) | null> {
+  const row = profileId
+    ? await env.DB.prepare('SELECT * FROM email_sender_profiles WHERE id=?').bind(profileId).first<any>()
+    : await env.DB.prepare('SELECT * FROM email_sender_profiles ORDER BY is_default DESC, updated_at DESC LIMIT 1').first<any>();
+  if (row) return { ...row, sender_name: normalizeSenderDisplayName(row.sender_name) } as MailConfig & { id: string; is_default?: number };
+  if (profileId) return null;
+  const legacy = await env.DB.prepare('SELECT * FROM email_settings WHERE id=1').first<MailConfig>();
+  return legacy ? { ...legacy, id: 'legacy-' + legacy.provider, is_default: 1, sender_name: normalizeSenderDisplayName(legacy.sender_name) } : null;
+}
+async function settingsRow(env: Env) { return senderProfileRow(env); }
+
+async function saveSenderProfile(env: Env, input: {
+  id?: string; provider?: string; senderName?: string; senderAddress?: string;
+  smtpHost?: string; smtpPort?: number; appPassword?: string; makeDefault?: boolean;
+}) {
+  const provider = String(input.provider || '').toLowerCase();
+  if (provider !== 'gmail' && provider !== 'zoho') throw new Error('Choose Gmail or Zoho Mail.');
+  const requestedHost = String(input.smtpHost || '').trim().toLowerCase();
+  if (provider === 'zoho' && !/^(smtp|smtppro)\\.zoho\\.(com|in|eu)$/.test(requestedHost)) {
+    throw new Error('Choose a valid Zoho SMTP server host.');
+  }
+  const host = provider === 'gmail' ? 'smtp.gmail.com' : requestedHost;
+  const email = String(input.senderAddress || '').trim().toLowerCase();
+  const password = String(input.appPassword || '').replace(/\\s/g, '');
+  if (!validEmail(email)) throw new Error('Enter the full sender mailbox address.');
+  if (password.length > 256) throw new Error('App password is too long.');
+  const requestedId = String(input.id || '').trim();
+  const existing = requestedId
+    ? await env.DB.prepare('SELECT * FROM email_sender_profiles WHERE id=?').bind(requestedId).first<any>()
+    : await env.DB.prepare('SELECT * FROM email_sender_profiles WHERE provider=? AND sender_address=? COLLATE NOCASE').bind(provider, email).first<any>();
+  if (requestedId && !existing) throw new Error('Sender profile not found. Refresh Email Settings.');
+  if (!password && !existing) throw new Error('Enter the app password for this new sender profile.');
+  if (!password && existing && (
+    existing.provider !== provider ||
+    String(existing.sender_address).toLowerCase() !== email ||
+    existing.smtp_host !== host
+  )) throw new Error('Enter the new app password when changing the provider, mailbox address or SMTP host.');
+  const encrypted = password
+    ? await encryptCredential(password, env)
+    : { encrypted_password: existing.encrypted_password, password_iv: existing.password_iv };
+  const profileId = existing ? String(existing.id) : id();
+  const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM email_sender_profiles').first<any>();
+  const shouldBeDefault = input.makeDefault === true || Number(count?.count || 0) === 0;
+  const senderName = normalizeSenderDisplayName(String(input.senderName || 'Airvox Logistics').trim().slice(0, 100));
+  const timestamp = now();
+  const statements: D1PreparedStatement[] = [];
+  if (shouldBeDefault) statements.push(env.DB.prepare('UPDATE email_sender_profiles SET is_default=0 WHERE is_default=1'));
+  if (existing) {
+    statements.push(env.DB.prepare('UPDATE email_sender_profiles SET provider=?,sender_name=?,sender_address=?,smtp_host=?,smtp_port=465,encrypted_password=?,password_iv=?,is_default=?,updated_at=? WHERE id=?')
+      .bind(provider, senderName, email, host, encrypted.encrypted_password, encrypted.password_iv, shouldBeDefault ? 1 : Number(existing.is_default || 0), timestamp, profileId));
+  } else {
+    statements.push(env.DB.prepare('INSERT INTO email_sender_profiles(id,provider,sender_name,sender_address,smtp_host,smtp_port,encrypted_password,password_iv,is_default,created_at,updated_at) VALUES(?,?,?,?,?,465,?,?,?,?,?)')
+      .bind(profileId, provider, senderName, email, host, encrypted.encrypted_password, encrypted.password_iv, shouldBeDefault ? 1 : 0, timestamp, timestamp));
+  }
+  await env.DB.batch(statements);
+  return profileId;
 }
 
 async function api(request: Request, env: Env): Promise<Response> {
@@ -721,6 +774,45 @@ async function api(request: Request, env: Env): Promise<Response> {
     const tokenHash = await sha256(token);
     await env.DB.prepare('UPDATE users SET password_hash=?,password_salt=?,must_change_password=0 WHERE id=?').bind(toB64(hash), toB64(salt), user.id).run();
     await env.DB.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').bind(user.id, tokenHash).run();
+    return json({ success: true });
+  }
+
+  if (path === '/sender-profiles' && method === 'GET') {
+    const result = await env.DB.prepare('SELECT id,provider,sender_name,sender_address,smtp_host,smtp_port,is_default,updated_at FROM email_sender_profiles ORDER BY is_default DESC,created_at ASC').all<any>();
+    return json({ profiles: result.results || [] });
+  }
+  if (path === '/sender-profiles' && method === 'POST') {
+    if (user.role !== 'admin') return fail('Only administrators can manage sender profiles.', 403);
+    try {
+      const input = await body<{ id?: string; provider?: string; senderName?: string; senderAddress?: string; smtpHost?: string; smtpPort?: number; appPassword?: string; makeDefault?: boolean }>(request);
+      const profileId = await saveSenderProfile(env, input);
+      return json({ success: true, profileId });
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : 'Could not save sender profile.', 400);
+    }
+  }
+  const senderProfileTestMatch = path.match(/^\\/sender-profiles\\/([^/]+)\\/test$/);
+  if (senderProfileTestMatch && method === 'POST') {
+    if (user.role !== 'admin') return fail('Only administrators can test sender profiles.', 403);
+    const profile = await senderProfileRow(env, decodeURIComponent(senderProfileTestMatch[1]));
+    if (!profile) return fail('Sender profile not found.', 404);
+    try {
+      await testSmtp(profile, await decryptCredential(profile.encrypted_password, profile.password_iv, env));
+    } catch (error) {
+      return fail(smtpErrorGuidance(error, profile), 502);
+    }
+    return json({ success: true, message: 'SMTP authentication succeeded for ' + profile.sender_address + '. No email was sent.' });
+  }
+  const senderProfileDefaultMatch = path.match(/^\\/sender-profiles\\/([^/]+)\\/default$/);
+  if (senderProfileDefaultMatch && method === 'POST') {
+    if (user.role !== 'admin') return fail('Only administrators can change the default sender.', 403);
+    const profileId = decodeURIComponent(senderProfileDefaultMatch[1]);
+    const profile = await senderProfileRow(env, profileId);
+    if (!profile) return fail('Sender profile not found.', 404);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE email_sender_profiles SET is_default=0 WHERE is_default=1'),
+      env.DB.prepare('UPDATE email_sender_profiles SET is_default=1,updated_at=? WHERE id=?').bind(now(), profileId)
+    ]);
     return json({ success: true });
   }
 
@@ -994,7 +1086,10 @@ async function api(request: Request, env: Env): Promise<Response> {
    if(files.length>4)return fail('A campaign can have at most 4 optional attachments.');
    const profileMeta=await env.DB.prepare("SELECT size_bytes FROM brand_assets WHERE asset_type='company_profile_pdf' ORDER BY created_at DESC LIMIT 1").first<any>();
    if(!profileMeta)return fail('Upload the Airvox Logistics company-profile PDF in Email Settings before sending campaigns.',409);
-   const mailForBudget=await settingsRow(env),rawBudget=attachmentBudget(mailForBudget?.provider||'gmail');
+   const senderProfileId=String(form.get('senderProfileId')||'').trim();
+   const mailForBudget=senderProfileId?await senderProfileRow(env,senderProfileId):await settingsRow(env);
+   if(!mailForBudget)return fail('Save at least one sender profile in Email Settings before creating a campaign.',409);
+   const rawBudget=attachmentBudget(mailForBudget.provider||'gmail');
    const customBytes=files.reduce((sum,f)=>sum+f.size,0);
    if(customBytes>rawBudget)return fail('Keep optional attachments within '+Math.floor(rawBudget/1048576)+' MB total for this email provider. The company profile will be linked securely in the email instead of attached.');
    const upload:Array<{id:string;filename:string;contentType:string;size:number;data:Uint8Array}>=[];
@@ -1017,7 +1112,7 @@ async function api(request: Request, env: Env): Promise<Response> {
    if(!submitted.length)return fail('No email addresses were found.');
    if(submitted.some(e=>!validEmail(e)))return fail('One or more email addresses are invalid.');
    const recipients=[...new Set(submitted)];if(recipients.length>100)return fail('A campaign can contain at most 100 recipients.');
-   const mail=await settingsRow(env);if(!mail)return fail('Configure a Gmail or Zoho sender in Settings before creating a campaign.',409);
+   const mail=mailForBudget;
    if(!env.UNSUBSCRIBE_SECRET||env.UNSUBSCRIBE_SECRET.length<32)return fail('UNSUBSCRIBE_SECRET is not configured on the server.',503);
    const active=await env.DB.prepare("SELECT COUNT(*) AS count FROM campaigns WHERE status IN ('queued','sending')").first<any>();
    if((active?.count||0)>=5)return fail('Please wait for an active campaign to finish before creating another.',429);
@@ -1027,7 +1122,7 @@ async function api(request: Request, env: Env): Promise<Response> {
    const campaignId=id(),ctaUrl=input.ctaUrl?String(input.ctaUrl).trim():'',attachmentUrl=input.attachmentUrl?String(input.attachmentUrl).trim():'',createdAt=now();
    if(ctaUrl&&!/^https:\/\//i.test(ctaUrl))return fail('CTA link must start with https://.');
    if(attachmentUrl&&!/^https:\/\//i.test(attachmentUrl))return fail('Document link must start with https://.');
-   await env.DB.prepare('INSERT INTO campaigns(id,name,subject,body,cta_label,cta_url,attachment_url,status,total_recipients,created_by,created_at,consent_confirmed,app_base_url,track_opens,email_template_id,email_template_name,email_template_html) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)').bind(campaignId,name,subject,message,String(input.ctaLabel||'').slice(0,80)||null,ctaUrl||null,attachmentUrl||null,'queued',allowed.length,user.id,createdAt,url.origin,input.trackOpens?1:0,selectedTemplate.id,selectedTemplate.name,selectedTemplateHtml).run();
+   await env.DB.prepare('INSERT INTO campaigns(id,name,subject,body,cta_label,cta_url,attachment_url,status,total_recipients,created_by,created_at,consent_confirmed,app_base_url,track_opens,email_template_id,email_template_name,email_template_html,sender_profile_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)').bind(campaignId,name,subject,message,String(input.ctaLabel||'').slice(0,80)||null,ctaUrl||null,attachmentUrl||null,'queued',allowed.length,user.id,createdAt,url.origin,input.trackOpens?1:0,selectedTemplate.id,selectedTemplate.name,selectedTemplateHtml,mail.id).run();
    const recipientsSql=allowed.map(email=>env.DB.prepare('INSERT INTO recipients(id,campaign_id,email,status,created_at) VALUES(?,?,?,?,?)').bind(id(),campaignId,email,'pending',createdAt));
    const filesSql=upload.map(f=>env.DB.prepare('INSERT INTO campaign_attachments(id,campaign_id,filename,content_type,size_bytes,data,created_at) VALUES(?,?,?,?,?,?,?)').bind(f.id,campaignId,f.filename,f.contentType,f.size,new Uint8Array(0),createdAt));
    const chunks:any[]=[];
@@ -1049,33 +1144,22 @@ async function api(request: Request, env: Env): Promise<Response> {
   if ((path === '/settings' || path === '/settings/test') && user.role !== 'admin') return fail('Only administrators can manage email settings.', 403);
 
   if (path === '/settings' && method === 'GET') {
-    const s = await env.DB.prepare('SELECT provider,sender_name,sender_address,smtp_host,smtp_port,updated_at FROM email_settings WHERE id=1').first<any>();
-    return json({ settings: s ? { ...s, configured: true } : { provider: 'gmail', sender_name: 'Airvox Logistics', sender_address: '', smtp_host: 'smtp.gmail.com', smtp_port: 465, configured: false } });
+    const s = await settingsRow(env);
+    return json({ settings: s ? { provider:s.provider,sender_name:s.sender_name,sender_address:s.sender_address,smtp_host:s.smtp_host,smtp_port:s.smtp_port,updated_at:(s as any).updated_at,configured:true,id:(s as any).id } : { provider:'gmail',sender_name:'Airvox Logistics',sender_address:'',smtp_host:'smtp.gmail.com',smtp_port:465,configured:false } });
   }
-
   if (path === '/settings' && method === 'PUT') {
-    const input = await body<{ provider: string; senderName: string; senderAddress: string; smtpHost: string; smtpPort: number; appPassword: string }>(request);
-    const provider = input.provider === 'zoho' ? 'zoho' : 'gmail';
-    const requestedHost = String(input.smtpHost || '').trim().toLowerCase();
-    if (provider === 'zoho' && !/^(smtp|smtppro)\.zoho\.(com|in|eu)$/.test(requestedHost)) return fail('Choose a valid Zoho SMTP server host.');
-    const host = provider === 'gmail' ? 'smtp.gmail.com' : requestedHost;
-    const email = String(input.senderAddress || '').trim().toLowerCase();
-    const password = String(input.appPassword || '').replace(/\s/g, '');
-    if (!validEmail(email)) return fail('Enter the sender mailbox address.');
-    if (password.length > 256) return fail('App password is too long.');
-    const existing = await settingsRow(env);
-    if (!password && !existing) return fail('Enter the app password.');
-    if (!password && existing && (existing.provider !== provider || existing.sender_address.toLowerCase() !== email || existing.smtp_host !== host)) {
-      return fail('Enter the app password when changing the provider or sender mailbox.');
+    try {
+      const input = await body<{ id?:string; provider?:string; senderName?:string; senderAddress?:string; smtpHost?:string; smtpPort?:number; appPassword?:string }>(request);
+      const current = await settingsRow(env);
+      const profileId = await saveSenderProfile(env,{...input,id:input.id || (current as any)?.id,makeDefault:true});
+      return json({ success:true,profileId });
+    } catch (error) {
+      return fail(error instanceof Error?error.message:'Could not save sender settings.',400);
     }
-    const encrypted = password ? await encryptCredential(password, env) : { encrypted_password: existing!.encrypted_password, password_iv: existing!.password_iv };
-    await env.DB.prepare(`INSERT INTO email_settings(id,provider,sender_name,sender_address,smtp_host,smtp_port,encrypted_password,password_iv,updated_at) VALUES(1,?,?,?,?,465,?,?,?) ON CONFLICT(id) DO UPDATE SET provider=excluded.provider,sender_name=excluded.sender_name,sender_address=excluded.sender_address,smtp_host=excluded.smtp_host,smtp_port=465,encrypted_password=excluded.encrypted_password,password_iv=excluded.password_iv,updated_at=excluded.updated_at`).bind(provider, String(input.senderName || 'Airvox Logistics').trim().slice(0, 100), email, host, encrypted.encrypted_password, encrypted.password_iv, now()).run();
-    return json({ success: true });
   }
-
   if (path === '/settings/test' && method === 'POST') {
     const s = await settingsRow(env);
-    if (!s) return fail('Save your sender settings first.', 409);
+    if (!s) return fail('Save at least one sender profile first.', 409);
     try { await testSmtp(s, await decryptCredential(s.encrypted_password, s.password_iv, env)); }
     catch (e) { return fail(smtpErrorGuidance(e, s), 502); }
     return json({ success: true, message: 'SMTP authentication succeeded. No email was sent.' });
@@ -1152,7 +1236,7 @@ async function consumeQueue(batch: MessageBatch<{ campaignId: string }>, env: En
     const campaignId = message.body.campaignId;
     const campaign = await env.DB.prepare('SELECT * FROM campaigns WHERE id=?').bind(campaignId).first<any>();
     if (!campaign || !['queued', 'sending'].includes(campaign.status)) { message.ack(); continue; }
-    const mail = await settingsRow(env);
+    const mail = campaign.sender_profile_id ? await senderProfileRow(env, String(campaign.sender_profile_id)) : await settingsRow(env);
     const interrupted = await env.DB.prepare("SELECT id FROM recipients WHERE campaign_id=? AND status='sending' LIMIT 1").bind(campaignId).first<any>();
     if (interrupted) {
       await env.DB.prepare("UPDATE recipients SET status='failed',error_message='Delivery outcome could not be confirmed after a worker interruption. Check the sender mailbox before retrying.' WHERE id=?").bind(interrupted.id).run();
