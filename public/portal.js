@@ -744,7 +744,7 @@ async function showSettings() {
   attachmentBudgetBytes = Number(brandData.attachmentBudgetBytes || 17 * 1024 * 1024);
   const s = data.settings || {};
   const provider = s.provider === 'zoho' ? 'zoho' : 'gmail';
-  const smtpHost = s.smtp_host || (provider === 'zoho' ? 'smtppro.zoho.com' : 'smtp.gmail.com');
+  const smtpHost = s.smtp_host || (provider === 'zoho' ? 'smtp.zoho.com' : 'smtp.gmail.com');
   const providerName = provider === 'zoho' ? 'Zoho Mail' : 'Google / Gmail';
   const providerHint = provider === 'zoho'
     ? '<b>Zoho Mail:</b> Domain-based paid organisation accounts commonly use <b>smtppro.zoho.com</b>; personal or free-organisation accounts use <b>smtp.zoho.com</b>. Confirm the exact host in Zoho Mail Admin Console → Server Configurations. Use an application-specific password when your account requires one.'
@@ -796,9 +796,9 @@ function syncMailProviderUI() {
   const host = form.elements.smtpHost;
   const hint = $('#providerHint');
   if (zoho) {
-    if (host.value === 'smtp.gmail.com') host.value = 'smtppro.zoho.com';
+    if (host.value === 'smtp.gmail.com') host.value = 'smtp.zoho.com';
     host.readOnly = false;
-    host.placeholder = 'smtppro.zoho.com';
+    host.placeholder = 'smtp.zoho.com';
     hint.innerHTML = '<b>Zoho Mail:</b> Domain-based paid organisation accounts commonly use <b>smtppro.zoho.com</b>; personal or free-organisation accounts use <b>smtp.zoho.com</b>. Use the exact server shown in Zoho Mail Admin Console → Server Configurations. Use an application-specific password when your account requires one.';
     form.querySelector('[data-password-label]').textContent = 'Zoho App Password';
     form.elements.appPassword.placeholder = 'Paste your Zoho app-specific password';
